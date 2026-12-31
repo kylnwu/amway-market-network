@@ -30,6 +30,9 @@ backups/
 *.sqlite-wal
 *.sqlite-shm
 
+# downloaded PocketBase binary (run scripts/download-pocketbase.sh)
+server/bin/
+
 # editor
 .vscode/*
 !.vscode/extensions.json
