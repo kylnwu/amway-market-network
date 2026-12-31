@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "description": "盛和团队内部使用的安利事业伙伴层级可视化工具",
-  "license": "UNLICENSED",
+  "license": "Apache-2.0",
   "packageManager": "pnpm@10.33.0",
   "scripts": {
     "dev": "pnpm --dir web dev",

@@ -6,7 +6,7 @@
 
 [![Status](https://img.shields.io/badge/status-MVP-green)](#当前状态)
 [![Docs](https://img.shields.io/badge/docs-v0.4-blue)](docs/00-README.md)
-[![License](https://img.shields.io/badge/license-proprietary-lightgrey)](#license)
+[![License](https://img.shields.io/badge/license-Apache_2.0-blue)](#license)
 
 ---
 
@@ -148,4 +148,6 @@ pnpm dev
 
 ## License
 
-Proprietary — internal use only. 未经授权，不得复制、分发或用于商业用途。见 [LICENSE](LICENSE)。
+Apache License 2.0 — 见 [LICENSE](LICENSE)。
+
+Copyright 2026 盛和系统，见 [NOTICE](NOTICE)。

@@ -39,6 +39,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Node display: nickname in circle, rank color, rank name, descendant count; collapse shows `+` only
 - Member display field renamed from `name` to `nickname` (migration included)
 - Deletion recovery: restore whole subtree by `sponsor_id`
+- License changed to Apache-2.0
 
 ## [0.0.0] - 2026-12-31
 
