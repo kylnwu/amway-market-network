@@ -1,8 +1,8 @@
 blank_issues_enabled: false
 contact_links:
   - name: Security issue
-    url: https://github.com/OWNER/REPO/security/advisories/new
+    url: https://github.com/kylnwu/amway-market-network/security/advisories/new
     about: 请私下报告安全问题，不要公开 Issue。
   - name: Documentation
-    url: https://github.com/OWNER/REPO/blob/main/docs/00-README.md
+    url: https://github.com/kylnwu/amway-market-network/blob/main/docs/00-README.md
     about: 先看文档，再开 Issue。

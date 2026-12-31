@@ -1,7 +1,5 @@
 # scripts
 
-运维脚本（待建）。
+- `download-pocketbase.sh`：下载 PocketBase 二进制到 `server/bin/`（0.40.6）。
 
-- `backup.sh` — SQLite 备份 + 上传目录
-- `init.sh` — 首次部署初始化
-- `smoke.sh` — 上线冒烟测试
+备份脚本在 [`deploy/backup.sh`](../deploy/backup.sh)；部署步骤见 [`deploy/README.md`](../deploy/README.md)。

@@ -4,7 +4,7 @@
 
 > 真实会员、真实推荐关系、单棵树。帮团队成员记住自己的市场网络：上面是谁，下面有谁，谁在什么位置。
 
-[![Status](https://img.shields.io/badge/status-pre--alpha-orange)](#当前状态)
+[![Status](https://img.shields.io/badge/status-MVP-green)](#当前状态)
 [![Docs](https://img.shields.io/badge/docs-v0.4-blue)](docs/00-README.md)
 [![License](https://img.shields.io/badge/license-proprietary-lightgrey)](#license)
 
@@ -35,10 +35,11 @@
 - PocketBase 后端：迁移、注册、登录、邀请链接、可见性、管理员建根/建节点
 - 前端已接真实 API：登录、邀请注册、树、节点抽屉、发注册链接
 - 折叠（深度 30/+10、宽度 10/+1、祖先链 30/+10）和搜索已接
-- 删除申请状态机、回收站、恢复（后端 + 基础前端）
-- 管理端全树/成员/回收站/删除申请/职级/审计/资料编辑/重置密码已接
+- 删除申请状态机、回收站、恢复、管理员拒绝待确认申请
+- 管理端：全树、成员、回收站、删除申请、职级、审计、资料编辑、重置密码已接
 - PWA 已接：可安装、离线壳缓存、离线提示
 - 头像上传、部署配置（`deploy/`）、`partnerctl` 已接
+- 所有视图支持「重新折叠」
 
 ![真实 API 画布](docs/assets/tree-real.png)
 
@@ -75,7 +76,7 @@
 | 后端 | PocketBase（Go + SQLite WAL） |
 | 部署 | 宝塔 Nginx + systemd + Let's Encrypt |
 | PWA | vite-plugin-pwa |
-| 测试 | Vitest + Playwright |
+| 测试 | Vitest（布局、层级、折叠） |
 | 仓库 | pnpm + GitHub Actions + GitHub Flow |
 
 ---
@@ -85,7 +86,7 @@
 前置：Node 24+、pnpm 10+。
 
 ```bash
-git clone <repo-url> amway-market-network
+git clone https://github.com/kylnwu/amway-market-network.git
 cd amway-market-network
 pnpm install
 pnpm dev
@@ -110,10 +111,10 @@ pnpm dev
 │   ├── 04-决策记录.md
 │   └── assets/
 ├── web/                     # 前端（成员端 + 管理端）
-├── server/                  # PocketBase 迁移与 hooks（待建）
-├── cmd/                     # partnerctl CLI（待建）
-├── deploy/                  # Nginx、systemd（待建）
-└── scripts/                 # 备份、初始化（待建）
+├── server/                  # PocketBase 迁移与 hooks
+├── bin/                     # partnerctl 运维脚本
+├── deploy/                  # systemd、Nginx、备份脚本、部署说明
+└── scripts/                 # PocketBase 下载脚本
 ```
 
 ---

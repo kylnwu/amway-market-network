@@ -53,7 +53,7 @@ export function LoginPage() {
             onChange={(e) => setPhone(e.target.value)}
             inputMode="tel"
             autoComplete="tel"
-            placeholder="13800000000"
+            placeholder="注册手机号"
             required
           />
         </label>

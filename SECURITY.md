@@ -4,7 +4,7 @@
 
 | Version | Supported |
 |---|---|
-| 0.x (pre-alpha) | :white_check_mark: (development only) |
+| 0.x (MVP) | :white_check_mark: (internal pilot) |
 | 1.x | :white_check_mark: (after release) |
 
 ## Reporting a Vulnerability
@@ -13,8 +13,7 @@ Do **not** open a public GitHub Issue for security issues.
 
 Report privately to the maintainers:
 
-- Open a private security advisory in the repository (GitHub Security tab), or
-- Contact IT老吴 directly.
+- Open a private security advisory in the repository (GitHub Security tab).
 
 Include:
 

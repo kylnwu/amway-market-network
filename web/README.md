@@ -1,6 +1,6 @@
 # web
 
-前端应用（成员端 + 管理端）。
+前端应用（成员端 + 管理端），React 19 + TypeScript + Vite + React Flow。
 
 在仓库根目录：
 
@@ -17,16 +17,9 @@ pnpm dev
 
 ```
 src/
-  app/         路由、布局、登录态
-  api/         API client
-  components/  通用组件
-  features/
-    tree/      画布、节点、布局算法
-    member/    资料、头像、链接
-    deletion/  删除申请
-    admin/     管理端
-  workers/     布局 Worker
-  styles/
+  app/              路由、页面、登录态、资料/密码弹窗
+  api/              API client
+  features/tree/    布局算法、折叠、层级、节点、连线
 ```
 
-当前阶段：布局算法（`src/features/tree/layout.ts`）和测试。
+`pnpm test` 覆盖布局、折叠、层级；`pnpm build` 产出 PWA 资源。

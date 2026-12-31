@@ -27,7 +27,7 @@
   - 创建根节点（创始人）
   - 根发邀请链接
   - 同一链接注册 5 个会员，`birth_order` 0..4
-  - 会员只看祖先链+子树（李娜只看到根和自己）
+  - 会员只看祖先链+子树（测试会员只看到根和自己）
   - 查询兄弟节点返回 404 `NOT_VISIBLE`
   - 直接上级/直接下级可见手机号
 
@@ -79,8 +79,8 @@
 
 ### 本地验证
 
-- 登录页渲染、登录提交、树加载（李娜账号，自己居中）
-- 节点点击抽屉（李娜资料）
+- 登录页渲染、登录提交、树加载（测试会员账号，自己居中）
+- 节点点击抽屉（测试会员资料）
 - 发注册链接面板（真实 link 列表）
 - `pnpm lint / typecheck / test / build` 通过
 
@@ -119,7 +119,7 @@
   - 结果点击后打开抽屉并居中镜头
 - “回根”展开全部祖先并定位根
 - 单元测试：`collapse.test.ts`（深度、宽度、祖先链）
-- 浏览器实测：根有 12 个孩子时显示 10 个 +“还有 2 个”；点一次变 11 个；搜索“李娜”返回结果并打开抽屉
+- 浏览器实测：根有 12 个孩子时显示 10 个 +“还有 2 个”；点一次变 11 个；搜索“测试会员”返回结果并打开抽屉
 
 ### 当前问题
 
@@ -213,7 +213,7 @@
   - `pending` / `grace` 节点加 `member-node--gray`，头像 `grayscale(1) saturate(0)` + 透明度 0.58
   - 整个节点 opacity 0.78，职级/子孙文字变灰，展开按钮同步变灰
   - 小地图对 pending/grace 节点用灰色
-  - 复测：删除测试 = pending、暂缓测试 = grace，两者在画布上均为灰色（截图 `docs/assets/tree-level.png`）
+  - 复测：删除测试 = pending、暂缓测试 = grace，两者在画布上均为灰色
 
 ### 管理端第一版（M5 进行中）
 
@@ -231,7 +231,7 @@
 
 - `pnpm lint / typecheck / test / build` 全绿（13 个测试）
 - 浏览器实测：管理员登录 → 全树画布 11 个节点（根 + 10 个默认子节点）→ 菜单 → 成员管理 20 人 → 点成员看资料 → 回收站 1 人 → 删除申请 5 条
-- 截图：`docs/assets/admin-tree.png`、`docs/assets/admin-members.png`
+- 截图：`docs/assets/admin-tree.png`
 
 ### 当前问题 / 下一步
 
@@ -270,7 +270,7 @@
 - 管理端抽屉「编辑资料」：可编辑昵称/性别/手机号/微信/城市/加入日期/职级/备注
 - 会员端抽屉「编辑资料」：本人可编辑昵称/性别/微信/城市/加入日期/职级/备注，手机号只读
 - 新组件 `web/src/app/ProfileModal.tsx`，会员端和管理端共用
-- 新截图：`docs/assets/admin-ranks.png`、`admin-audit.png`、`profile-edit.png`
+- 新截图：`docs/assets/admin-ranks.png`、`admin-audit.png`
 
 ### 验证
 
@@ -365,7 +365,6 @@
   - 资料编辑弹窗增加头像预览 +「选择头像」，选完立即上传，预览即时刷新
   - 新 API：`uploadAvatar`、`adminUploadAvatar`
 - 验证：curl 上传 192 PNG 成功、512 PNG 成功，`/api/avatar/{id}` 返回 image/png；浏览器上传 192 PNG 后 `avatar_url` 立即变化
-- 截图：`docs/assets/member-avatar.png`、`docs/assets/admin-avatar.png`
 
 ### 部署配置
 
@@ -381,7 +380,7 @@
 
 - 390×844 实测：登录页、树、底部抽屉均无横向溢出
 - 手机端小地图改成 112×84，缩放控件略缩小，避免遮住画布
-- 截图：`docs/assets/mobile-tree.png`、`docs/assets/mobile-drawer.png`
+- 截图：`docs/assets/mobile-tree.png`
 
 ### 下一步
 
@@ -413,7 +412,7 @@
   - 1,000 层链：约 195ms
   - 2,000 节点（碰撞检查）：约 25ms
 - 树接口 10,000 节点（临时副本 + 单独 8091 端口）：
-  - 压测数据 10,000 个节点挂在李娜下面，root 视角 10,019 节点
+  - 压测数据 10,000 个节点挂在测试会员下面，root 视角 10,019 节点
   - 优化前 `GET /api/me/tree` 约 0.91-0.99s，响应 2.14MB
   - 优化后约 0.38-0.40s，响应 2.14MB（仍略高于规格 300ms 目标，但显著改善）
 - 优化内容：
