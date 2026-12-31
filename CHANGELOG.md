@@ -1,0 +1,25 @@
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+### Added
+
+- Repository bootstrap and GitHub standards
+  (README, LICENSE, CONTRIBUTING, SECURITY, CODE_OF_CONDUCT, Issue/PR templates, CI)
+- Product specification v0.4 (docs/01–04)
+- Tree block layout engine (TypeScript) with collision, axis wall, and shift tests
+- React Flow layout demo (demo data, rank colors, descendant counts, minimap)
+
+### Changed
+
+- Node display: name in circle, rank color, rank name, descendant count; collapse shows `+` only
+- Deletion recovery: restore whole subtree by `sponsor_id`
+
+## [0.0.0] - 2026-12-31
+
+- Initial repository setup.

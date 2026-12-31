@@ -1,0 +1,49 @@
+name: Feature request
+description: 提一个新功能或改进
+title: "[Feature] "
+labels: ["enhancement"]
+assignees: []
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: 要解决什么问题
+      description: 不要先写方案，先说问题
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 建议方案
+      description: 可以写多个方案
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: 验收标准
+      placeholder: 例如：会员登录后只看到自己的祖先链和子树
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: 影响区域
+      options:
+        - 画布 / 布局
+        - 账号 / 注册 / 链接
+        - 删除 / 回收站 / 恢复
+        - 管理端
+        - 搜索 / 小地图 / 折叠
+        - 视觉 / 交互
+        - 部署 / 运维
+        - 文档
+    validations:
+      required: true
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: 提交前确认
+      options:
+        - label: 我搜过已有 Issue，没有重复
+          required: true
+        - label: 这不是安全问题（安全问题走 SECURITY.md）
+          required: true

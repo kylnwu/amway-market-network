@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>职级色板</title>
+<style>
+  * { box-sizing:border-box; }
+  html,body { margin:0; width:1200px; height:700px; background:#070b13; }
+  body {
+    font-family:"Noto Sans CJK SC","Noto Sans SC",sans-serif;
+    color:#f8fafc;
+    background:
+      radial-gradient(ellipse 60% 55% at 8% 0%, rgba(45,212,191,.16), transparent 65%),
+      radial-gradient(ellipse 55% 55% at 100% 100%, rgba(167,139,250,.14), transparent 70%),
+      radial-gradient(ellipse 50% 40% at 80% 0%, rgba(251,146,60,.12), transparent 70%),
+      #070b13;
+    padding: 34px 44px 28px;
+  }
+  .head { display:flex; justify-content:space-between; align-items:flex-end; margin-bottom:20px; }
+  .kicker { color:#fcd34d; font-size:11px; letter-spacing:.18em; margin-bottom:8px; }
+  h1 { margin:0; font-size:26px; font-weight:900; letter-spacing:.02em; }
+  .sub { color:#94a3b8; font-size:11px; margin-top:6px; }
+  .legend { color:#94a3b8; font-size:10px; text-align:right; line-height:1.7; }
+  .grid {
+    display:grid; grid-template-columns: repeat(3, 1fr); grid-auto-rows: 60px;
+    column-gap: 26px; row-gap: 8px;
+  }
+  .item { display:flex; align-items:center; gap:11px; padding:7px 10px; border-radius:12px; background:rgba(15,23,42,.48); border:1px solid rgba(148,163,184,.13); }
+  .swatch { width:56px; height:36px; border-radius:11px; flex:0 0 auto; display:grid; place-items:center; color:#fff; font-weight:800; font-size:13px; box-shadow: 0 0 18px var(--glow); position:relative; overflow:hidden; }
+  .swatch:before { content:""; position:absolute; inset:0; background:radial-gradient(circle at 32% 25%, rgba(255,255,255,.38), transparent 52%); }
+  .swatch span { position:relative; z-index:1; text-shadow:0 1px 4px rgba(0,0,0,.35); }
+  .name { font-size:12.5px; font-weight:700; line-height:1.2; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .meta { color:#94a3b8; font-size:9px; margin-top:3px; }
+</style>
+</head>
+<body>
+<div class="head">
+  <div>
+    <div class="kicker">盛和系统 · 伙伴网络</div>
+    <h1>安利市场网络图 · 23 级职级色板</h1>
+    <div class="sub">越高级越贵气：青绿 → 蓝紫 → 玫红 → 金铜 → 宝石红 → 皇家紫/深梅</div>
+  </div>
+  <div class="legend">节点底色 = 职级色<br/>圆圈外无文字 · 姓名最多 3 字</div>
+</div>
+<div class="grid" id="grid"></div>
+<script>
+const ranks = [
+  ['直销员','#2DD4BF'],['经销商','#FB923C'],['菁英创客','#A3E635'],['营销助理','#34D399'],
+  ['营销主任','#22D3EE'],['高级营销主任','#38BDF8'],['创办人高级营销主任','#60A5FA'],
+  ['助理营销经理','#818CF8'],['创办人助理营销经理','#A78BFA'],['营销经理','#C084FC'],
+  ['创办人营销经理','#E879F9'],['高级营销经理','#F472B6'],['创办人高级营销经理','#FB7185'],
+  ['营销总监','#F87171'],['创办人营销总监','#F59E0B'],['高级营销总监','#FBBF24'],
+  ['创办人高级营销总监','#EAB308'],['资深营销总监','#D97706'],['创办人资深营销总监','#B45309'],
+  ['全球政策咨询委员','#E11D48'],['全球政策创办人咨询委员','#BE123C'],
+  ['全球政策资深咨询委员','#A21CAF'],['全球政策创办人资深咨询委员','#701A75']
+];
+const grid = document.getElementById('grid');
+ranks.forEach((r,i) => {
+  const [name,color] = r;
+  const el = document.createElement('div'); el.className='item';
+  el.innerHTML = `<div class="swatch" style="--glow:${color}55;background:linear-gradient(140deg,${color},${color}cc 55%,#0b1220 140%)"><span>${i+1}</span></div>
+    <div><div class="name">${name}</div><div class="meta">${color}</div></div>`;
+  grid.appendChild(el);
+});
+</script>
+</body>
+</html>

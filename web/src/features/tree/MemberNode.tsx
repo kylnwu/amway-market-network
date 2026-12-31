@@ -1,0 +1,31 @@
+import { Handle, Position, type Node, type NodeProps } from '@xyflow/react';
+
+export type MemberNodeData = {
+  name: string;
+  rank: string;
+  color: string;
+  descendants: number;
+  isRoot: boolean;
+};
+
+export type MemberNodeType = Node<MemberNodeData, 'member'>;
+
+export function MemberNode({ data }: NodeProps<MemberNodeType>) {
+  const shortName = Array.from(data.name).slice(0, 3).join('');
+  return (
+    <div className={`member-node${data.isRoot ? ' member-node--root' : ''}`}>
+      <Handle type="target" position={Position.Top} className="member-handle" isConnectable={false} />
+      <div
+        className="member-avatar"
+        style={{
+          ['--rank' as string]: data.color,
+        }}
+      >
+        <span>{shortName}</span>
+      </div>
+      <div className="member-rank">{data.rank}</div>
+      {data.descendants > 0 && <div className="member-count">子孙 {data.descendants}</div>}
+      <Handle type="source" position={Position.Bottom} className="member-handle" isConnectable={false} />
+    </div>
+  );
+}
