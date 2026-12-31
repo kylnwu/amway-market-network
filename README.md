@@ -35,6 +35,8 @@
 - React Flow 画布原型可跑（demo 数据）
 - 后端、删除状态机、管理端待开发
 
+![布局原型（demo 数据）](docs/assets/prototype-desktop.png)
+
 看板：[ROADMAP.md](ROADMAP.md)
 
 ---
