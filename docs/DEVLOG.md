@@ -481,3 +481,64 @@
 - 真实服务器上线验证
 - 管理端独立入口（可选）
 - 10k 节点浏览器渲染复测
+
+---
+
+## 2026-12-31 20:05 · 补开发文档缺口 + 自动化测试
+
+### 通知
+
+- 新增 `GET /api/me/notifications`（返回 `notifications` + `unread`）、`PATCH /api/me/notifications/{id}/read`、`POST /api/me/notifications/read-all`
+- 会员端顶栏新增「通知」按钮和未读数角标，面板中可逐条标为已读或全部标为已读
+- 修复通知集合没有创建时间的问题：新增迁移 `1798700020_notifications_created.js`，加 `created` autodate 并回填旧记录
+
+### 注册链接与管理员设置
+
+- 会员「注册链接」面板新增「撤销」按钮，撤销后立即失效
+- 新增 `GET /api/admin/invite-links`、`DELETE /api/admin/invite-links/{id}`
+- 管理端齿轮菜单新增「注册链接」面板：全站链接、创建人、状态、使用次数、撤销
+- 新增 `GET /api/invite-links/{id}/registrations`，创建人/超管可看通过该链接注册的会员（昵称、加入时间、创建时间）
+- 新增 `GET/PATCH /api/admin/settings`；职级管理面板新增「新会员默认职级」下拉
+- `members` 增加不可变 `created` 字段（迁移 `1798700030_members_created.js`），注册明细按注册时间排序，旧数据用 `joined_at` 回填
+
+### 服务端退出
+
+- 新增 `POST /api/auth/logout`，对当前账号执行 `refreshTokenKey()` 并写审计
+- 注意：PocketBase 每个账号只有一个 tokenKey，所以退出会同时失效该账号所有设备上的 token；已在规格文档注明
+
+### 头像
+
+- 服务端上传后使用 `createThumb(originalKey, tempKey, '256x256')` 生成 256×256 方形 JPEG，再用 `getReuploadableFile()` 替换原文件
+- 解码重编码会去掉 EXIF；实测 800×400、带 Artist/Camera EXIF 的 JPEG 上传后：文件 256×256 JPEG、EXIF 为 0，旧原图已清理
+
+### 布局 Worker 与大画布渲染
+
+- 新增 `layout.worker.ts` / `layoutClient.ts` / `useTreeLayout.ts`
+- ≤1,500 个可见节点主线程同步布局；超过 1,500 交给 Web Worker；Worker 失败回退主线程
+- 会员端和管理端 React Flow 开启 `onlyRenderVisibleElements`，只挂载视口内节点
+- 小地图在可见节点 ≤3,000 时显示，更大自动隐藏（否则 10k 节点会生成 1 万个 SVG 矩形）
+- 10,000 节点 4 叉树实测：
+  - 布局算法（vitest）73ms
+  - 树接口（临时 PocketBase）0.36s，10,000 节点
+  - 生产构建 + Chrome 首屏节点 2.6s，Worker 请求命中，DOM 实际只挂 4 个节点
+
+### 独立管理入口
+
+- 新增 `web/admin.html` + `web/src/admin-main.tsx`，Vite 多页构建同时输出 `index.html` 和 `admin.html`
+- `/admin.html` 可直接打开管理端登录；原有 `/admin` SPA 路由保留
+
+### 测试
+
+- `pnpm lint` 0 warning / 0 error
+- `pnpm typecheck` 通过
+- `pnpm test` 13 tests 通过
+- `pnpm build` 通过；PWA 预缓存 21 个文件（约 721KB）
+- 接口实测：创建链接 → 注册 → 注册明细 → 管理员链接列表 → 管理员撤销 → 默认职级切换/恢复 → logout 后旧 token 401，全部通过
+- Playwright E2E：`pnpm test:e2e` 2 条通过（会员通知 + 链接创建/撤销；管理员独立入口 + 链接面板 + 默认职级）
+- 并发压测（本地 22 节点测试库，`pnpm test:load`）：
+  - 200 并发读 `/api/me/tree`：200/200 成功，P95 245ms，P99 251ms
+  - 100 并发写 `PATCH /api/me`：100/100 成功，P95 187ms，P99 189ms
+
+### 下一步
+
+- 真实服务器上线验证（宝塔、systemd、证书、备份 cron）

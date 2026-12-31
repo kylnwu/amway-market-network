@@ -1,6 +1,10 @@
 import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vite';
 import { VitePWA } from 'vite-plugin-pwa';
+import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const apiTarget = process.env.VITE_PROXY_TARGET || 'http://127.0.0.1:8090';
 
 // https://vite.dev/config/
 export default defineConfig({
@@ -51,7 +55,7 @@ export default defineConfig({
   server: {
     proxy: {
       '/api': {
-        target: 'http://127.0.0.1:8090',
+        target: apiTarget,
         changeOrigin: true,
       },
     },
@@ -59,8 +63,16 @@ export default defineConfig({
   preview: {
     proxy: {
       '/api': {
-        target: 'http://127.0.0.1:8090',
+        target: apiTarget,
         changeOrigin: true,
+      },
+    },
+  },
+  build: {
+    rollupOptions: {
+      input: {
+        main: resolve(fileURLToPath(new URL('.', import.meta.url)), 'index.html'),
+        admin: resolve(fileURLToPath(new URL('.', import.meta.url)), 'admin.html'),
       },
     },
   },

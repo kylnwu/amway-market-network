@@ -390,6 +390,28 @@ function saveAvatar(e, record) {
   }
   record.set('avatar', $filesystem.fileFromMultipart(header));
   $app.save(record);
+
+  // Re-encode the uploaded image to a 256x256 square JPEG and replace the
+  // original file. PocketBase's thumbnail pipeline decodes the pixels, so
+  // EXIF metadata (including GPS) is not carried over.
+  try {
+    const fs = $app.newFilesystem();
+    const originalKey = record.collection().id + '/' + record.id + '/' + record.getString('avatar');
+    const tempKey = record.collection().id + '/' + record.id + '/avatar_256.jpg';
+    fs.createThumb(originalKey, tempKey, '256x256');
+    const processed = fs.getReuploadableFile(tempKey, false);
+    record.set('avatar', processed);
+    $app.save(record);
+    try {
+      fs.delete(tempKey);
+    } catch (err) {
+      // temp thumb is already gone if PocketBase cleaned it up
+    }
+    fs.close();
+  } catch (err) {
+    // Keep the original upload rather than failing the whole request if a
+    // platform build lacks thumbnail support.
+  }
   return null;
 }
 
@@ -508,6 +530,18 @@ function createNotification(recipientType, recipientId, type, title, body, paylo
   record.set('payload', payload || {});
   $app.save(record);
   return record;
+}
+
+function notificationPublic(record) {
+  return {
+    id: record.id,
+    type: record.getString('type'),
+    title: record.getString('title'),
+    body: record.getString('body'),
+    payload: record.get('payload') || {},
+    read_at: record.getString('read_at'),
+    created: record.getString('created'),
+  };
 }
 
 function notifyAdmins(type, title, body, payload) {
@@ -821,6 +855,7 @@ module.exports = {
   toMillis,
   nowPlusDays,
   createNotification,
+  notificationPublic,
   notifyAdmins,
   revokeLinksForMember,
   activeDeletionFor,

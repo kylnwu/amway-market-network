@@ -45,10 +45,11 @@
 - **🧭 只看该看的** — 会员只能看到自己的祖先链和子树；管理员看全树；搜索同样只返回可见范围内的节点。
 - **🔗 邀请注册** — 上级发注册链接，7 天有效、可多人使用、最多 10 条；新人自己填资料，提交后自动挂到创建人下面并自动登录。
 - **🗑 删除有状态机** — 待确认 → 暂缓 30/60 天 → 同意 / 拒绝 / 撤回 / 到期自动删除；管理员可以拒绝待确认申请，也可以强制删除和恢复。
-- **🛠 管理端** — 全树画布、成员管理、回收站、删除申请、职级管理、审计日志、资料编辑、重置密码。
-- **🪪 会员资料** — 昵称、头像、性别、微信、城市、加入日期、职级、备注；会员自己可改，手机号仅管理员可改；头像 ≤2MB，支持 jpg/png/webp。
+- **🛠 管理端** — 全树画布、成员管理、回收站、删除申请、职级管理、全站注册链接、默认职级、审计日志、资料编辑、重置密码；另有独立入口 `/admin.html`。
+- **🔔 站内通知** — 删除申请流转会写入通知；会员端可查看未读数、逐条已读或全部已读。
+- **🪪 会员资料** — 昵称、头像、性别、微信、城市、加入日期、职级、备注；会员自己可改，手机号仅管理员可改；头像 ≤2MB，服务端会裁剪重编码为 256×256 JPEG 并去掉 EXIF。
 - **📱 PWA + 三端** — 手机底部抽屉，桌面右侧面板；可安装、离线壳缓存、离线提示；不缓存 API 数据。
-- **⚡ 跑得动 10,000 个节点** — 布局单测覆盖 10,000 节点 / 1,000 层；树接口在 10,000 节点压测下约 0.4 秒。
+- **⚡ 跑得动 10,000 个节点** — 布局单测覆盖 10,000 节点 / 1,000 层；树接口约 0.4 秒；大画布布局走 Web Worker，只渲染视口内节点，生产构建 10k 全展开首屏约 2.6 秒。
 
 ---
 
@@ -63,6 +64,7 @@
 | 折叠预算：深度 30/+10、宽度 10/+1、祖先链 30/+10 | [`web/src/features/tree/collapse.ts`](web/src/features/tree/collapse.ts) |
 | 用 PocketBase `pb_hooks` 写完整业务状态机 | [`server/pb_hooks/main.pb.js`](server/pb_hooks/main.pb.js) |
 | 软删除、按 `sponsor` 恢复整棵子树 | [`server/pb_hooks/lib.js`](server/pb_hooks/lib.js) |
+| 大画布：Web Worker 布局、`onlyRenderVisibleElements`、小地图阈值 | [`web/src/features/tree/useTreeLayout.ts`](web/src/features/tree/useTreeLayout.ts) |
 | PWA、离线页、Service Worker 预缓存 | [`web/vite.config.ts`](web/vite.config.ts) |
 | 部署：systemd + Nginx + 备份脚本 + `partnerctl` | [`deploy/`](deploy/) / [`bin/partnerctl`](bin/partnerctl) |
 
@@ -188,6 +190,13 @@ pnpm test
 pnpm build
 ```
 
+浏览器 E2E 和并发压测（需要先启动本地 PocketBase 与 Vite）：
+
+```bash
+CHROME_BIN=/usr/bin/google-chrome pnpm test:e2e
+LOAD_BASE_URL=http://127.0.0.1:8090 pnpm test:load
+```
+
 更多说明见 [03-开发文档](docs/03-开发文档.md)。
 
 ---
@@ -218,16 +227,17 @@ pnpm build
 ├── server/                  # PocketBase 迁移与 hooks
 ├── bin/                     # partnerctl 运维脚本
 ├── deploy/                  # systemd、Nginx、备份脚本、部署说明
-└── scripts/                 # PocketBase 下载脚本
+├── e2e/                     # Playwright 浏览器冒烟测试
+└── scripts/                 # PocketBase 下载、并发压测脚本
 ```
 
 ---
 
 ## 当前状态
 
-- ✅ **v0.1.0 MVP**：注册/登录、邀请链接、树、折叠、搜索、删除状态机、回收站、恢复、管理端、职级、审计、资料编辑、重置密码、头像、PWA。
-- 🧪 **已经验证**：本地 `lint / typecheck / test / build` 全绿；10,000 节点 / 1,000 层布局单测；10,000 节点树接口压测；手机 / 平板 / 桌面浏览器实测。
-- 🚧 **下一步**：真实服务器上线冒烟、10k 节点浏览器渲染压测、自动化 E2E、管理员独立入口（可选）。
+- ✅ **v0.1.0 MVP**：注册/登录、邀请链接、树、折叠、搜索、删除状态机、回收站、恢复、管理端、职级、审计、资料编辑、重置密码、头像、通知、独立管理端、PWA。
+- 🧪 **已经验证**：本地 `lint / typecheck / test / build` 全绿；13 个单元测试；Playwright E2E 2 条；200 并发读 / 100 并发写压测 0 失败；10,000 节点布局与浏览器渲染压测；手机 / 平板 / 桌面浏览器实测。
+- 🚧 **下一步**：真实服务器上线冒烟（宝塔 Nginx / systemd / HTTPS / 备份 cron）。
 
 完整里程碑见 [ROADMAP.md](ROADMAP.md)；变更记录见 [CHANGELOG.md](CHANGELOG.md)。
 

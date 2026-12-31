@@ -124,6 +124,30 @@ routerAdd('POST', '/api/auth/change-password', (e) => {
   return e.json(200, { ok: true, data: { token: record.newAuthToken() } });
 }, $apis.requireAuth());
 
+routerAdd('POST', '/api/auth/logout', (e) => {
+    const h = require(__hooks + '/lib.js');
+  try {
+    const isMember = h.isMemberAuth(e.auth);
+    const collectionName = e.auth.collection().name;
+    let record;
+    if (isMember) {
+      record = $app.findRecordById('members', e.auth.id);
+    } else if (collectionName === '_superusers') {
+      record = $app.findRecordById('_superusers', e.auth.id);
+    } else {
+      record = $app.findRecordById('admins', e.auth.id);
+    }
+    // PocketBase keeps one auth token key per record, so rotating it revokes
+    // every token issued for this account (all devices).
+    record.refreshTokenKey();
+    $app.save(record);
+    h.writeAudit(isMember ? 'member' : 'admin', record.id, isMember ? 'member.logout' : 'admin.logout', isMember ? 'member' : 'admin', record.id, {}, {});
+    return e.json(200, { ok: true, data: { logged_out: true } });
+  } catch (err) {
+    return h.jsonError(e, 500, 'INTERNAL', String(err));
+  }
+}, $apis.requireAuth());
+
 routerAdd('POST', '/api/admin/members/{id}/reset-password', (e) => {
     const h = require(__hooks + '/lib.js');
   if (!h.isAdminAuth(e.auth)) return h.jsonError(e, 403, 'FORBIDDEN', '需要管理员权限');
@@ -250,6 +274,79 @@ routerAdd('GET', '/api/me/tree', (e) => {
 }, $apis.requireAuth());
 
 // ---------------------------------------------------------------------------
+// Notifications
+// ---------------------------------------------------------------------------
+
+routerAdd('GET', '/api/me/notifications', (e) => {
+    const h = require(__hooks + '/lib.js');
+  if (!h.isMemberAuth(e.auth)) return h.jsonError(e, 401, 'AUTH_INVALID', '请先登录');
+  try {
+    const list = $app.findRecordsByFilter(
+      'notifications',
+      "recipient_type = 'member' && recipient_id = {:id}",
+      '-created',
+      100,
+      0,
+      { id: e.auth.id },
+    );
+    const items = [];
+    for (const record of list) {
+      items.push(h.notificationPublic(record));
+    }
+    return e.json(200, {
+      ok: true,
+      data: {
+        notifications: items,
+        unread: items.filter((item) => !item.read_at).length,
+      },
+    });
+  } catch (err) {
+    return h.jsonError(e, 500, 'INTERNAL', String(err));
+  }
+}, $apis.requireAuth());
+
+routerAdd('PATCH', '/api/me/notifications/{id}/read', (e) => {
+    const h = require(__hooks + '/lib.js');
+  if (!h.isMemberAuth(e.auth)) return h.jsonError(e, 401, 'AUTH_INVALID', '请先登录');
+  const id = e.request.pathValue('id');
+  let record;
+  try {
+    record = $app.findRecordById('notifications', id);
+  } catch (err) {
+    return h.jsonError(e, 404, 'NOT_FOUND', '通知不存在');
+  }
+  if (record.getString('recipient_type') !== 'member' || record.getString('recipient_id') !== e.auth.id) {
+    return h.jsonError(e, 403, 'FORBIDDEN', '不能操作他人的通知');
+  }
+  if (!record.getString('read_at')) {
+    record.set('read_at', h.nowIso());
+    $app.save(record);
+  }
+  return e.json(200, { ok: true, data: { notification: h.notificationPublic(record) } });
+}, $apis.requireAuth());
+
+routerAdd('POST', '/api/me/notifications/read-all', (e) => {
+    const h = require(__hooks + '/lib.js');
+  if (!h.isMemberAuth(e.auth)) return h.jsonError(e, 401, 'AUTH_INVALID', '请先登录');
+  const list = $app.findRecordsByFilter(
+    'notifications',
+    "recipient_type = 'member' && recipient_id = {:id}",
+    '',
+    500,
+    0,
+    { id: e.auth.id },
+  );
+  let changed = 0;
+  list.forEach((record) => {
+    if (record.getString('read_at')) return;
+    record.set('read_at', h.nowIso());
+    $app.save(record);
+    changed += 1;
+  });
+  return e.json(200, { ok: true, data: { changed: changed } });
+}, $apis.requireAuth());
+
+// ---------------------------------------------------------------------------
 // Invite links
 // ---------------------------------------------------------------------------
 
@@ -324,6 +421,90 @@ routerAdd('DELETE', '/api/invite-links/{id}', (e) => {
   link.set('revoke_reason', 'manual');
   $app.save(link);
   h.writeAudit(h.isAdminAuth(e.auth) ? 'admin' : 'member', e.auth.id, 'invite.revoke', 'invite_link', link.id, {}, {});
+  return e.json(200, { ok: true, data: { revoked: true } });
+}, $apis.requireAuth());
+
+routerAdd('GET', '/api/invite-links/{id}/registrations', (e) => {
+    const h = require(__hooks + '/lib.js');
+  if (!h.isMemberAuth(e.auth) && !h.isAdminAuth(e.auth)) {
+    return h.jsonError(e, 401, 'AUTH_INVALID', '请先登录');
+  }
+  const id = e.request.pathValue('id');
+  let link;
+  try {
+    link = $app.findRecordById('invite_links', id);
+  } catch (err) {
+    return h.jsonError(e, 404, 'NOT_FOUND', '链接不存在');
+  }
+  if (!h.isAdminAuth(e.auth) && link.getString('creator') !== e.auth.id) {
+    return h.jsonError(e, 403, 'FORBIDDEN', '只能查看自己链接的注册明细');
+  }
+  const members = $app.findRecordsByFilter(
+    'members',
+    'invited_by_link = {:link}',
+    'created',
+    500,
+    0,
+    { link: id },
+  );
+  const items = members.map((member) => ({
+    id: member.id,
+    nickname: member.getString('nickname'),
+    joined_at: member.getString('joined_at'),
+    created: member.getString('created'),
+  }));
+  return e.json(200, { ok: true, data: { registrations: items, count: items.length } });
+}, $apis.requireAuth());
+
+routerAdd('GET', '/api/admin/invite-links', (e) => {
+    const h = require(__hooks + '/lib.js');
+  if (!h.isAdminAuth(e.auth)) return h.jsonError(e, 403, 'FORBIDDEN', '需要管理员权限');
+  const links = $app.findRecordsByFilter('invite_links', '', '-expires_at', 500, 0, {});
+  const items = links.map((link) => {
+    let creatorNickname = '';
+    try {
+      creatorNickname = $app.findRecordById('members', link.getString('creator')).getString('nickname');
+    } catch (err) {
+      creatorNickname = '';
+    }
+    return {
+      id: link.id,
+      token: link.getString('token'),
+      creator: link.getString('creator'),
+      creator_nickname: creatorNickname,
+      expires_at: link.getString('expires_at'),
+      revoked_at: link.getString('revoked_at'),
+      revoke_reason: link.getString('revoke_reason'),
+      use_count: link.getInt('use_count'),
+      last_used_at: link.getString('last_used_at'),
+      status: h.linkStatus(link),
+    };
+  });
+  return e.json(200, {
+    ok: true,
+    data: {
+      links: items,
+      active: items.filter((item) => item.status === 'active').length,
+    },
+  });
+}, $apis.requireAuth());
+
+routerAdd('DELETE', '/api/admin/invite-links/{id}', (e) => {
+    const h = require(__hooks + '/lib.js');
+  if (!h.isAdminAuth(e.auth)) return h.jsonError(e, 403, 'FORBIDDEN', '需要管理员权限');
+  const id = e.request.pathValue('id');
+  let link;
+  try {
+    link = $app.findRecordById('invite_links', id);
+  } catch (err) {
+    return h.jsonError(e, 404, 'NOT_FOUND', '链接不存在');
+  }
+  if (!link.getString('revoked_at')) {
+    link.set('revoked_at', h.nowIso());
+    link.set('revoke_reason', 'manual');
+    $app.save(link);
+    h.writeAudit('admin', e.auth.id, 'invite.revoke', 'invite_link', link.id, {}, {});
+  }
   return e.json(200, { ok: true, data: { revoked: true } });
 }, $apis.requireAuth());
 
@@ -1043,6 +1224,34 @@ routerAdd('GET', '/api/admin/ranks', (e) => {
     member_count: h.rankMemberCount(r.id),
   }));
   return e.json(200, { ok: true, data: { ranks: ranks, default_rank_id: h.defaultRankId() } });
+}, $apis.requireAuth());
+
+routerAdd('GET', '/api/admin/settings', (e) => {
+    const h = require(__hooks + '/lib.js');
+  if (!h.isAdminAuth(e.auth)) return h.jsonError(e, 403, 'FORBIDDEN', '需要管理员权限');
+  const defaultRankId = h.defaultRankId();
+  const info = h.rankInfo(defaultRankId);
+  return e.json(200, {
+    ok: true,
+    data: {
+      default_rank_id: defaultRankId,
+      default_rank: info,
+    },
+  });
+}, $apis.requireAuth());
+
+routerAdd('PATCH', '/api/admin/settings', (e) => {
+    const h = require(__hooks + '/lib.js');
+  if (!h.isAdminAuth(e.auth)) return h.jsonError(e, 403, 'FORBIDDEN', '需要管理员权限');
+  const body = e.requestInfo().body || {};
+  const defaultRankId = String(body.default_rank_id || '').trim();
+  if (!defaultRankId) return h.jsonError(e, 400, 'VALIDATION', '请选择默认职级');
+  if (!h.validRankId(defaultRankId)) return h.jsonError(e, 400, 'VALIDATION', '职级不存在');
+  const before = h.defaultRankId();
+  h.writeSetting('default_rank_id', defaultRankId);
+  const info = h.rankInfo(defaultRankId);
+  h.writeAudit('admin', e.auth.id, 'settings.update', 'settings', 'default_rank_id', { default_rank_id: before }, { default_rank_id: defaultRankId, name: info.name });
+  return e.json(200, { ok: true, data: { default_rank_id: defaultRankId, default_rank: info } });
 }, $apis.requireAuth());
 
 routerAdd('POST', '/api/admin/ranks', (e) => {

@@ -63,6 +63,29 @@ export interface InviteLink {
   last_used_at?: string;
 }
 
+export interface AdminInviteLink extends InviteLink {
+  creator: string;
+  creator_nickname: string;
+  revoke_reason?: string;
+}
+
+export interface InviteRegistration {
+  id: string;
+  nickname: string;
+  joined_at: string;
+  created: string;
+}
+
+export interface Notification {
+  id: string;
+  type: string;
+  title: string;
+  body: string;
+  payload: Record<string, unknown>;
+  read_at: string;
+  created: string;
+}
+
 export interface AdminSession {
   id: string;
   username: string;
@@ -232,6 +255,9 @@ export const api = {
       body: JSON.stringify({ old_password: oldPassword, new_password: newPassword }),
     });
   },
+  logout() {
+    return request<{ logged_out: boolean }>('/auth/logout', { method: 'POST' });
+  },
   tree() {
     return request<TreeData>('/me/tree');
   },
@@ -255,6 +281,22 @@ export const api = {
   },
   revokeInviteLink(id: string) {
     return request<{ revoked: boolean }>(`/invite-links/${id}`, { method: 'DELETE' });
+  },
+  inviteLinkRegistrations(id: string) {
+    return request<{ registrations: InviteRegistration[]; count: number }>(
+      `/invite-links/${id}/registrations`,
+    );
+  },
+  notifications() {
+    return request<{ notifications: Notification[]; unread: number }>('/me/notifications');
+  },
+  markNotificationRead(id: string) {
+    return request<{ notification: Notification }>(`/me/notifications/${id}/read`, {
+      method: 'PATCH',
+    });
+  },
+  markAllNotificationsRead() {
+    return request<{ changed: number }>('/me/notifications/read-all', { method: 'POST' });
   },
   search(q: string) {
     return request<{ results: SearchResult[] }>(`/search?q=${encodeURIComponent(q)}`);
@@ -322,6 +364,23 @@ export const api = {
   },
   adminRanks() {
     return request<{ ranks: Rank[]; default_rank_id: string }>('/admin/ranks');
+  },
+  adminSettings() {
+    return request<{ default_rank_id: string; default_rank: { id: string; name: string; color: string } }>(
+      '/admin/settings',
+    );
+  },
+  adminUpdateSettings(defaultRankId: string) {
+    return request<{ default_rank_id: string }>('/admin/settings', {
+      method: 'PATCH',
+      body: JSON.stringify({ default_rank_id: defaultRankId }),
+    });
+  },
+  adminInviteLinks() {
+    return request<{ links: AdminInviteLink[]; active: number }>('/admin/invite-links');
+  },
+  adminRevokeInviteLink(id: string) {
+    return request<{ revoked: boolean }>(`/admin/invite-links/${id}`, { method: 'DELETE' });
   },
   adminRankCreate(payload: { name: string; color: string; sort_order?: number }) {
     return request<{ rank: Rank }>('/admin/ranks', {

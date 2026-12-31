@@ -16,6 +16,7 @@ import {
   ApiError,
   type InviteLink,
   type Member,
+  type Notification,
   type ProfilePayload,
   type SearchResult,
   type TreeNode,
@@ -25,7 +26,8 @@ import { ProfileModal } from './ProfileModal';
 import { PasswordModal } from './PasswordModal';
 import { BranchEdge } from '../features/tree/BranchEdge';
 import { MemberNode, type MemberNodeType } from '../features/tree/MemberNode';
-import { layoutTree } from '../features/tree/layout';
+import type { LayoutNode, LayoutResult } from '../features/tree/layout';
+import { useTreeLayout } from '../features/tree/useTreeLayout';
 import { levelLabel, relativeLevel } from '../features/tree/level';
 import {
   computeCollapse,
@@ -42,6 +44,7 @@ const nodeTypes = { member: MemberNode };
 const edgeTypes = { branch: BranchEdge };
 const X_GAP = 104;
 const Y_GAP = 132;
+const EMPTY_LAYOUT_NODES: LayoutNode[] = [];
 
 interface NodeDetail {
   id: string;
@@ -91,13 +94,31 @@ function shortDate(value: string): string {
   return date.toLocaleDateString('zh-CN');
 }
 
-function treeToFlow(
+function notificationTime(value: string): string {
+  if (!value) return '';
+  const date = new Date(value.replace(' ', 'T'));
+  if (Number.isNaN(date.getTime())) return '';
+  return date.toLocaleString('zh-CN', {
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
+interface TreeView {
+  collapse: ReturnType<typeof computeCollapse>;
+  ancestors: TreeNode[];
+  visibleNodes: TreeNode[];
+  visibleIds: Set<string>;
+  layoutNodes: LayoutNode[];
+}
+
+function buildTreeView(
   nodes: TreeNode[],
   viewer: Member,
   expand: ExpandState,
-  onExpandDepth: (branchId: string) => void,
-  onExpandWidth: (nodeId: string) => void,
-) {
+): TreeView {
   const collapse = computeCollapse(nodes, viewer.id, expand);
   const ancestors = visibleAncestors(nodes, viewer.id, expand.ancestorBudget);
   const visibleIds = new Set<string>([...collapse.visible, ...ancestors.map((n) => n.id)]);
@@ -112,15 +133,23 @@ function treeToFlow(
         : { ...n, isRoot: false },
     );
 
-  const layout = layoutTree(
-    subtreeNodes.map((n) => ({
+  const layoutNodes = subtreeNodes.map((n) => ({
       id: n.id,
       parentId: n.parentId,
       orderIndex: n.orderIndex,
       isRoot: n.isRoot,
-    })),
-  );
+    }));
 
+  return { collapse, ancestors, visibleNodes, visibleIds, layoutNodes };
+}
+
+function treeToFlow(
+  view: TreeView,
+  layout: LayoutResult,
+  onExpandDepth: (branchId: string) => void,
+  onExpandWidth: (nodeId: string) => void,
+) {
+  const { collapse, ancestors, visibleNodes, visibleIds } = view;
   const positionMap: Record<string, { x: number; y: number }> = {};
   for (const [id, pos] of Object.entries(layout.positions)) {
     positionMap[id] = { x: pos.x * X_GAP, y: pos.y * Y_GAP };
@@ -178,6 +207,7 @@ export function TreePage() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [inviteOpen, setInviteOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
+  const [notifyOpen, setNotifyOpen] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
   const [passwordOpen, setPasswordOpen] = useState(false);
   const [expand, setExpand] = useState<ExpandState>(() => defaultExpand());
@@ -217,12 +247,17 @@ export function TreePage() {
     localStorage.setItem(EXPAND_KEY(expandViewer), JSON.stringify(expand));
   }, [expand, expandViewer]);
 
+  const view = useMemo(
+    () => (data ? buildTreeView(data.nodes, data.viewer, expand) : null),
+    [data, expand],
+  );
+  const layout = useTreeLayout(view ? view.layoutNodes : EMPTY_LAYOUT_NODES);
+
   const { flowNodes, edges } = useMemo(() => {
-    if (!data) return { flowNodes: [], edges: [] };
+    if (!view || !layout) return { flowNodes: [], edges: [] };
     return treeToFlow(
-      data.nodes,
-      data.viewer,
-      expand,
+      view,
+      layout,
       (branchId) => {
         setExpand((prev) => ({
           ...prev,
@@ -242,7 +277,7 @@ export function TreePage() {
         }));
       },
     );
-  }, [data, expand]);
+  }, [view, layout]);
 
   const detailQuery = useQuery({
     queryKey: ['node', selectedId],
@@ -265,6 +300,14 @@ export function TreePage() {
     retry: false,
   });
 
+  const notificationsQuery = useQuery({
+    queryKey: ['notifications'],
+    queryFn: api.notifications,
+    enabled: Boolean(token),
+    refetchInterval: 30000,
+    retry: false,
+  });
+
   if (!token) return <Navigate to="/login" replace />;
 
   const detail = detailQuery.data as NodeDetail | undefined;
@@ -275,8 +318,13 @@ export function TreePage() {
   );
 
   const onLogout = () => {
-    logout();
-    navigate('/login', { replace: true });
+    void api
+      .logout()
+      .catch(() => undefined)
+      .finally(() => {
+        logout();
+        navigate('/login', { replace: true });
+      });
   };
 
   const pickSearchResult = (result: SearchResult) => {
@@ -331,6 +379,24 @@ export function TreePage() {
     }
   };
 
+  const markNotificationRead = async (id: string) => {
+    try {
+      await api.markNotificationRead(id);
+      await notificationsQuery.refetch();
+    } catch (error) {
+      window.alert(error instanceof ApiError ? error.message : '操作失败');
+    }
+  };
+
+  const markAllNotificationsRead = async () => {
+    try {
+      await api.markAllNotificationsRead();
+      await notificationsQuery.refetch();
+    } catch (error) {
+      window.alert(error instanceof ApiError ? error.message : '操作失败');
+    }
+  };
+
   return (
     <div className="app-shell">
       <header className="app-bar">
@@ -343,6 +409,19 @@ export function TreePage() {
         </div>
         <div className="app-actions">
           {viewer && <span className="app-user">{viewer.nickname} · {viewer.rank_name}</span>}
+          <button
+            className="btn btn-ghost notify-button"
+            type="button"
+            onClick={() => {
+              setNotifyOpen(true);
+              void notificationsQuery.refetch();
+            }}
+          >
+            通知
+            {(notificationsQuery.data?.unread ?? 0) > 0 && (
+              <span className="notify-badge">{notificationsQuery.data?.unread}</span>
+            )}
+          </button>
           <button className="btn btn-ghost" type="button" onClick={() => setSearchOpen(true)}>
             搜索
           </button>
@@ -400,7 +479,8 @@ export function TreePage() {
             {treeQuery.error instanceof ApiError ? treeQuery.error.message : '加载失败'}
           </div>
         )}
-        {data && (
+        {data && !layout && <div className="canvas-state">布局计算中…</div>}
+        {data && layout && (
           <ReactFlow
             nodes={flowNodes}
             edges={edges}
@@ -415,22 +495,25 @@ export function TreePage() {
             nodesDraggable={false}
             nodesConnectable={false}
             elementsSelectable
+            onlyRenderVisibleElements
             onNodeClick={(_, node) => setSelectedId(node.id)}
             proOptions={{ hideAttribution: true }}
           >
             <Background variant={BackgroundVariant.Dots} gap={26} size={1} color="#1e2a3d" />
-            <MiniMap
-              pannable
-              zoomable
-              nodeColor={(node) => {
-                const d = node.data as { color?: string; state?: string } | undefined;
-                if (d?.state === 'pending' || d?.state === 'grace') return '#4b5563';
-                return d?.color ?? '#64748b';
-              }}
-              nodeStrokeWidth={0}
-              maskColor="rgba(4, 8, 15, 0.72)"
-              style={{ background: '#0a111d', border: '1px solid rgba(148,163,184,.16)' }}
-            />
+            {flowNodes.length <= 3000 && (
+              <MiniMap
+                pannable
+                zoomable
+                nodeColor={(node) => {
+                  const d = node.data as { color?: string; state?: string } | undefined;
+                  if (d?.state === 'pending' || d?.state === 'grace') return '#4b5563';
+                  return d?.color ?? '#64748b';
+                }}
+                nodeStrokeWidth={0}
+                maskColor="rgba(4, 8, 15, 0.72)"
+                style={{ background: '#0a111d', border: '1px solid rgba(148,163,184,.16)' }}
+              />
+            )}
             <Controls showInteractive={false} />
           </ReactFlow>
         )}
@@ -550,6 +633,70 @@ export function TreePage() {
       )}
       {inviteOpen && <InvitePanel onClose={() => setInviteOpen(false)} />}
       {searchOpen && <SearchPanel onPick={pickSearchResult} onClose={() => setSearchOpen(false)} />}
+      {notifyOpen && (
+        <NotificationPanel
+          notifications={notificationsQuery.data?.notifications || []}
+          unread={notificationsQuery.data?.unread || 0}
+          onRead={markNotificationRead}
+          onReadAll={markAllNotificationsRead}
+          onClose={() => setNotifyOpen(false)}
+        />
+      )}
+    </div>
+  );
+}
+
+function NotificationPanel({
+  notifications,
+  unread,
+  onRead,
+  onReadAll,
+  onClose,
+}: {
+  notifications: Notification[];
+  unread: number;
+  onRead: (id: string) => void;
+  onReadAll: () => void;
+  onClose: () => void;
+}) {
+  return (
+    <div className="overlay" onClick={onClose}>
+      <div className="invite-panel notify-panel" onClick={(event) => event.stopPropagation()}>
+        <div className="drawer-head">
+          <div>
+            <div className="drawer-name">通知</div>
+            <div className="drawer-sub">{unread > 0 ? `${unread} 条未读` : '全部已读'}</div>
+          </div>
+          <button className="icon-btn" type="button" onClick={onClose} aria-label="关闭">×</button>
+        </div>
+        {unread > 0 && (
+          <div className="invite-actions">
+            <button className="btn btn-ghost" type="button" onClick={onReadAll}>
+              全部标为已读
+            </button>
+          </div>
+        )}
+        <div className="invite-list">
+          {notifications.length === 0 && <div className="drawer-sub">还没有通知。</div>}
+          {notifications.map((item) => (
+            <button
+              className={`notify-row ${item.read_at ? 'is-read' : ''}`}
+              type="button"
+              key={item.id}
+              onClick={() => {
+                if (!item.read_at) onRead(item.id);
+              }}
+            >
+              <span className="notify-head">
+                <b>{item.title}</b>
+                <time>{notificationTime(item.created)}</time>
+              </span>
+              <span className="notify-body">{item.body}</span>
+              {!item.read_at && <span className="notify-unread">未读</span>}
+            </button>
+          ))}
+        </div>
+      </div>
     </div>
   );
 }
@@ -603,6 +750,7 @@ function SearchPanel({ onPick, onClose }: { onPick: (result: SearchResult) => vo
 function InvitePanel({ onClose }: { onClose: () => void }) {
   const [copyState, setCopyState] = useState('');
   const [creating, setCreating] = useState(false);
+  const [revoking, setRevoking] = useState('');
   const linksQuery = useQuery({
     queryKey: ['links'],
     queryFn: api.inviteLinks,
@@ -627,6 +775,19 @@ function InvitePanel({ onClose }: { onClose: () => void }) {
       window.setTimeout(() => setCopyState(''), 1500);
     } catch {
       setCopyState('copy-failed');
+    }
+  };
+
+  const revoke = async (link: InviteLink) => {
+    if (!window.confirm('撤销这条链接？撤销后立即失效，不能恢复。')) return;
+    setRevoking(link.id);
+    try {
+      await api.revokeInviteLink(link.id);
+      await linksQuery.refetch();
+    } catch (error) {
+      window.alert(error instanceof ApiError ? error.message : '撤销失败');
+    } finally {
+      setRevoking('');
     }
   };
 
@@ -660,9 +821,19 @@ function InvitePanel({ onClose }: { onClose: () => void }) {
                 {' · '}已用 {link.use_count ?? 0} 次
               </div>
               {link.status === 'active' && (
-                <button className="btn btn-ghost" type="button" onClick={() => copy(link)}>
-                  {copyState === link.id ? '已复制' : '复制链接'}
-                </button>
+                <div className="invite-row-actions">
+                  <button className="btn btn-ghost" type="button" onClick={() => copy(link)}>
+                    {copyState === link.id ? '已复制' : '复制链接'}
+                  </button>
+                  <button
+                    className="btn btn-ghost invite-revoke"
+                    type="button"
+                    disabled={revoking === link.id}
+                    onClick={() => revoke(link)}
+                  >
+                    {revoking === link.id ? '撤销中…' : '撤销'}
+                  </button>
+                </div>
               )}
             </div>
           ))}

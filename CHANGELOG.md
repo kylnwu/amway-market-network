@@ -5,6 +5,32 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- Notifications API and member panel: list, unread count, mark one read, mark all read
+- Server-side logout endpoint (`POST /api/auth/logout`)
+- Invite link revoke button in the member panel
+- Admin invite link list/revoke API and panel
+- Invite link registration detail API (`GET /api/invite-links/:id/registrations`)
+- Admin settings API and default-rank selector in rank management
+- Standalone admin entry (`web/admin.html`)
+- Web Worker layout pipeline with synchronous fallback for small trees
+- Server-side avatar processing: 256×256 JPEG re-encode and EXIF stripping
+- Playwright smoke E2E tests and a concurrency load-test script
+- Migrations adding `created` timestamps to `notifications` and `members`
+
+### Changed
+
+- Large trees render only visible React Flow elements; minimap is hidden above 3,000 visible nodes
+- Logout invalidates all tokens for the account (PocketBase single `tokenKey` behaviour)
+
+### Fixed
+
+- Empty tree no longer throws in the layout hook during the initial load
+- Notification and registration lists now have stable creation timestamps for sorting
+
 ## [0.1.0] - 2026-12-31
 
 ### Added

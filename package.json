@@ -11,6 +11,11 @@
     "lint": "pnpm --dir web lint",
     "typecheck": "pnpm --dir web typecheck",
     "test": "pnpm --dir web test",
+    "test:e2e": "playwright test",
+    "test:load": "node scripts/load-test.mjs",
     "preview": "pnpm --dir web preview"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.62.1"
   }
 }

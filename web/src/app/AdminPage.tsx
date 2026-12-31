@@ -14,6 +14,7 @@ import {
   api,
   ApiError,
   setToken,
+  type AdminInviteLink,
   type DeletionRequest,
   type Member,
   type ProfilePayload,
@@ -23,7 +24,8 @@ import {
 } from '../api/client';
 import { BranchEdge } from '../features/tree/BranchEdge';
 import { MemberNode, type MemberNodeType } from '../features/tree/MemberNode';
-import { layoutTree } from '../features/tree/layout';
+import type { LayoutNode, LayoutResult } from '../features/tree/layout';
+import { useTreeLayout } from '../features/tree/useTreeLayout';
 import { ProfileModal } from './ProfileModal';
 import { PasswordModal } from './PasswordModal';
 import {
@@ -40,8 +42,9 @@ const edgeTypes = { branch: BranchEdge };
 const X_GAP = 104;
 const Y_GAP = 132;
 const ADMIN_EXPAND_KEY = 'amway-admin:expand';
+const EMPTY_LAYOUT_NODES: LayoutNode[] = [];
 
-type Panel = 'members' | 'recycle' | 'requests' | 'ranks' | 'audit';
+type Panel = 'members' | 'recycle' | 'requests' | 'ranks' | 'audit' | 'links';
 
 interface AdminNodeDetail {
   id: string;
@@ -123,24 +126,35 @@ function loadAdminExpand(): ExpandState {
   }
 }
 
-function adminTreeToFlow(
+interface AdminTreeView {
+  collapse: ReturnType<typeof computeCollapse>;
+  visibleNodes: TreeNode[];
+  layoutNodes: LayoutNode[];
+}
+
+function buildAdminTreeView(
   nodes: TreeNode[],
   rootId: string,
   expand: ExpandState,
+): AdminTreeView {
+  const collapse = computeCollapse(nodes, rootId, expand);
+  const visibleNodes = nodes.filter((node) => collapse.visible.has(node.id));
+  const layoutNodes = visibleNodes.map((node) => ({
+    id: node.id,
+    parentId: node.id === rootId ? null : node.parentId,
+    orderIndex: node.orderIndex,
+    isRoot: node.id === rootId,
+  }));
+  return { collapse, visibleNodes, layoutNodes };
+}
+
+function adminTreeToFlow(
+  view: AdminTreeView,
+  layout: LayoutResult,
   onExpandDepth: (branchId: string) => void,
   onExpandWidth: (nodeId: string) => void,
 ): { flowNodes: MemberNodeType[]; edges: Edge[] } {
-  const collapse = computeCollapse(nodes, rootId, expand);
-  const visibleNodes = nodes.filter((node) => collapse.visible.has(node.id));
-
-  const layout = layoutTree(
-    visibleNodes.map((node) => ({
-      id: node.id,
-      parentId: node.id === rootId ? null : node.parentId,
-      orderIndex: node.orderIndex,
-      isRoot: node.id === rootId,
-    })),
-  );
+  const { collapse, visibleNodes } = view;
 
   const flowNodes: MemberNodeType[] = visibleNodes.map((node) => {
     const position = layout.positions[node.id] || { x: 0, y: 0 };
@@ -237,12 +251,19 @@ export function AdminPage() {
     );
   }
 
+  const logoutLocal = () => {
+    setToken(null);
+    localStorage.removeItem('amway-admin-session');
+    setAuthed(false);
+  };
+
   return (
     <AdminConsole
       onLogout={() => {
-        setToken(null);
-        localStorage.removeItem('amway-admin-session');
-        setAuthed(false);
+        void api
+          .logout()
+          .catch(() => undefined)
+          .finally(logoutLocal);
       }}
     />
   );
@@ -316,12 +337,17 @@ function AdminConsole({ onLogout }: { onLogout: () => void }) {
     (request) => request.target === selectedId && (request.status === 'pending' || request.status === 'grace'),
   );
 
+  const view = useMemo(
+    () => (data?.rootId ? buildAdminTreeView(data.nodes, data.rootId, expand) : null),
+    [data, expand],
+  );
+  const layout = useTreeLayout(view ? view.layoutNodes : EMPTY_LAYOUT_NODES);
+
   const { flowNodes, edges } = useMemo(() => {
-    if (!data?.rootId) return { flowNodes: [], edges: [] };
+    if (!view || !layout) return { flowNodes: [], edges: [] };
     return adminTreeToFlow(
-      data.nodes,
-      data.rootId,
-      expand,
+      view,
+      layout,
       (branchId) => {
         setExpand((prev) => ({
           ...prev,
@@ -341,7 +367,7 @@ function AdminConsole({ onLogout }: { onLogout: () => void }) {
         }));
       },
     );
-  }, [data, expand]);
+  }, [view, layout]);
 
   const refresh = async () => {
     await treeQuery.refetch();
@@ -458,7 +484,8 @@ function AdminConsole({ onLogout }: { onLogout: () => void }) {
           </div>
         )}
 
-        {data && hasRoot && (
+        {data && hasRoot && !layout && <div className="canvas-state">布局计算中…</div>}
+        {data && hasRoot && layout && (
           <ReactFlow
             nodes={flowNodes}
             edges={edges}
@@ -473,22 +500,25 @@ function AdminConsole({ onLogout }: { onLogout: () => void }) {
             nodesDraggable={false}
             nodesConnectable={false}
             elementsSelectable
+            onlyRenderVisibleElements
             onNodeClick={(_, node) => setSelectedId(node.id)}
             proOptions={{ hideAttribution: true }}
           >
             <Background variant={BackgroundVariant.Dots} gap={26} size={1} color="#1e2a3d" />
-            <MiniMap
-              pannable
-              zoomable
-              nodeColor={(node) => {
-                const d = node.data as { color?: string; state?: string } | undefined;
-                if (d?.state === 'pending' || d?.state === 'grace') return '#4b5563';
-                return d?.color ?? '#64748b';
-              }}
-              nodeStrokeWidth={0}
-              maskColor="rgba(4, 8, 15, 0.72)"
-              style={{ background: '#0a111d', border: '1px solid rgba(148,163,184,.16)' }}
-            />
+            {flowNodes.length <= 3000 && (
+              <MiniMap
+                pannable
+                zoomable
+                nodeColor={(node) => {
+                  const d = node.data as { color?: string; state?: string } | undefined;
+                  if (d?.state === 'pending' || d?.state === 'grace') return '#4b5563';
+                  return d?.color ?? '#64748b';
+                }}
+                nodeStrokeWidth={0}
+                maskColor="rgba(4, 8, 15, 0.72)"
+                style={{ background: '#0a111d', border: '1px solid rgba(148,163,184,.16)' }}
+              />
+            )}
             <Controls showInteractive={false} />
           </ReactFlow>
         )}
@@ -532,6 +562,9 @@ function AdminConsole({ onLogout }: { onLogout: () => void }) {
             </button>
             <button type="button" role="menuitem" onClick={() => openPanel('ranks')}>
               职级管理
+            </button>
+            <button type="button" role="menuitem" onClick={() => openPanel('links')}>
+              注册链接
             </button>
             <button type="button" role="menuitem" onClick={() => openPanel('audit')}>
               审计日志
@@ -596,6 +629,7 @@ function AdminConsole({ onLogout }: { onLogout: () => void }) {
       )}
 
       {panel === 'audit' && <AuditPanel onClose={() => setPanel(null)} />}
+      {panel === 'links' && <AdminLinksPanel onClose={() => setPanel(null)} />}
 
       {selectedId && (
         <aside className="node-drawer admin-drawer" aria-label="节点资料">
@@ -747,6 +781,75 @@ function AdminConsole({ onLogout }: { onLogout: () => void }) {
         />
       )}
     </div>
+  );
+}
+
+function AdminLinksPanel({ onClose }: { onClose: () => void }) {
+  const [revoking, setRevoking] = useState('');
+  const linksQuery = useQuery({
+    queryKey: ['admin-links'],
+    queryFn: api.adminInviteLinks,
+    retry: false,
+  });
+
+  const revoke = async (link: AdminInviteLink) => {
+    if (!window.confirm(`撤销「${link.creator_nickname || '该会员'}」的这条链接？`)) return;
+    setRevoking(link.id);
+    try {
+      await api.adminRevokeInviteLink(link.id);
+      await linksQuery.refetch();
+    } catch (error) {
+      window.alert(error instanceof ApiError ? error.message : '撤销失败');
+    } finally {
+      setRevoking('');
+    }
+  };
+
+  return (
+    <aside className="admin-side-panel">
+      <div className="drawer-head">
+        <div>
+          <div className="drawer-name">注册链接</div>
+          <div className="drawer-sub">
+            全站链接 · 有效 {linksQuery.data?.active ?? 0} 条
+          </div>
+        </div>
+        <button className="icon-btn" type="button" onClick={onClose} aria-label="关闭">
+          ×
+        </button>
+      </div>
+      <div className="admin-list">
+        {linksQuery.isLoading && <div className="drawer-sub">加载中…</div>}
+        {!linksQuery.isLoading && (linksQuery.data?.links || []).length === 0 && (
+          <div className="drawer-sub">还没有注册链接。</div>
+        )}
+        {(linksQuery.data?.links || []).map((link) => (
+          <div className="admin-row admin-row--static" key={link.id}>
+            <span className="admin-row-main">
+              <b>{link.creator_nickname || '—'}</b>
+              <small>
+                {link.status === 'active'
+                  ? `有效至 ${shortDate(link.expires_at)}`
+                  : link.status === 'expired'
+                    ? '已过期'
+                    : '已撤销'}
+                {' · '}已用 {link.use_count ?? 0} 次 · {link.token.slice(0, 10)}…
+              </small>
+            </span>
+            {link.status === 'active' && (
+              <button
+                className="btn btn-ghost admin-row-action"
+                type="button"
+                disabled={revoking === link.id}
+                onClick={() => revoke(link)}
+              >
+                {revoking === link.id ? '撤销中…' : '撤销'}
+              </button>
+            )}
+          </div>
+        ))}
+      </div>
+    </aside>
   );
 }
 
@@ -1067,6 +1170,20 @@ function RanksPanel({
   const [editing, setEditing] = useState<Rank | null>(null);
   const [creating, setCreating] = useState(false);
   const [deleting, setDeleting] = useState<Rank | null>(null);
+  const [savingDefault, setSavingDefault] = useState(false);
+
+  const changeDefault = async (rankId: string) => {
+    if (!rankId || rankId === defaultRankId) return;
+    setSavingDefault(true);
+    try {
+      await api.adminUpdateSettings(rankId);
+      await onChanged();
+    } catch (error) {
+      window.alert(error instanceof ApiError ? error.message : '保存默认职级失败');
+    } finally {
+      setSavingDefault(false);
+    }
+  };
 
   return (
     <aside className="admin-side-panel">
@@ -1079,6 +1196,22 @@ function RanksPanel({
           ×
         </button>
       </div>
+      <label className="rank-default-field">
+        <span>新会员默认职级</span>
+        <select
+          value={defaultRankId}
+          disabled={savingDefault || ranks.length === 0}
+          onChange={(event) => {
+            void changeDefault(event.target.value);
+          }}
+        >
+          {ranks.map((rank) => (
+            <option key={rank.id} value={rank.id}>
+              {rank.name}
+            </option>
+          ))}
+        </select>
+      </label>
       <button
         className="btn btn-primary admin-add-rank"
         type="button"
