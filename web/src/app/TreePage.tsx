@@ -48,6 +48,8 @@ interface NodeDetail {
   rank_color: string;
   state: string;
   is_root: boolean;
+  parent: string;
+  sponsor: string;
   gender: string;
   phone: string;
   wechat: string;
@@ -136,6 +138,7 @@ function treeToFlow(
       color: n.rankColor,
       descendants: n.descendants,
       isRoot: n.isRoot,
+      state: n.state,
       hiddenDepth: collapse.descendantCollapsed.has(n.id),
       hiddenWidth: collapse.widthCollapsed.get(n.id) ?? 0,
       onExpandDepth: () => {
@@ -239,10 +242,20 @@ export function TreePage() {
     retry: false,
   });
 
+  const deletionQuery = useQuery({
+    queryKey: ['deletions'],
+    queryFn: api.deletionRequests,
+    enabled: Boolean(token),
+    retry: false,
+  });
+
   if (!token) return <Navigate to="/login" replace />;
 
   const detail = detailQuery.data as NodeDetail | undefined;
   const hiddenAncestors = data ? hiddenAncestorCount(data.nodes, data.viewer.id, expand.ancestorBudget) : 0;
+  const incomingActive = (deletionQuery.data?.incoming || []).find(
+    (request) => request.status === 'pending' || request.status === 'grace',
+  );
 
   const onLogout = () => {
     logout();
@@ -266,6 +279,32 @@ export function TreePage() {
         flowRef.current?.setCenter(rootNode.position.x, rootNode.position.y, { zoom: 0.65, duration: 400 });
       }
     }, 160);
+  };
+
+  const respondDeletion = async (action: 'agree' | 'grace' | 'reject', graceDays?: number) => {
+    if (!incomingActive) return;
+    if (action === 'agree' && !window.confirm('同意删除后，你的节点会进入回收站，账号停用。确定吗？')) return;
+    try {
+      await api.respondDeletion(incomingActive.id, action, graceDays);
+      await treeQuery.refetch();
+      await deletionQuery.refetch();
+      await detailQuery.refetch();
+    } catch (error) {
+      window.alert(error instanceof ApiError ? error.message : '操作失败');
+    }
+  };
+
+  const requestDelete = async () => {
+    if (!detail || !viewer) return;
+    if (!window.confirm(`申请删除「${detail.name}」？对方会立即变灰，需对方确认或暂缓；到期未处理会自动删除。`)) return;
+    try {
+      await api.createDeletionRequest(detail.id);
+      await treeQuery.refetch();
+      await deletionQuery.refetch();
+      await detailQuery.refetch();
+    } catch (error) {
+      window.alert(error instanceof ApiError ? error.message : '操作失败');
+    }
   };
 
   return (
@@ -292,6 +331,35 @@ export function TreePage() {
         </div>
       </header>
 
+      {incomingActive && (
+        <div className="deletion-banner">
+          <div>
+            <b>{incomingActive.requester_name}</b> 申请删除你的节点
+            {incomingActive.status === 'grace' && (
+              <span>（已暂缓 {incomingActive.grace_days} 天，至 {shortDate(incomingActive.deadline_at)}）</span>
+            )}
+          </div>
+          <div className="deletion-banner-actions">
+            <button className="btn btn-danger" type="button" onClick={() => respondDeletion('agree')}>
+              同意删除
+            </button>
+            {incomingActive.status === 'pending' && (
+              <>
+                <button className="btn btn-ghost" type="button" onClick={() => respondDeletion('grace', 30)}>
+                  暂缓 30 天
+                </button>
+                <button className="btn btn-ghost" type="button" onClick={() => respondDeletion('grace', 60)}>
+                  暂缓 60 天
+                </button>
+              </>
+            )}
+            <button className="btn btn-ghost" type="button" onClick={() => respondDeletion('reject')}>
+              拒绝
+            </button>
+          </div>
+        </div>
+      )}
+
       <main className="canvas-wrap" aria-label="安利市场网络图">
         {treeQuery.isLoading && <div className="canvas-state">加载中…</div>}
         {treeQuery.isError && (
@@ -314,7 +382,6 @@ export function TreePage() {
             nodesDraggable={false}
             nodesConnectable={false}
             elementsSelectable
-            onlyRenderVisibleElements
             onNodeClick={(_, node) => setSelectedId(node.id)}
             proOptions={{ hideAttribution: true }}
           >
@@ -368,6 +435,11 @@ export function TreePage() {
             {viewer?.id === selectedId && (
               <button className="btn btn-primary btn-full" type="button" onClick={() => setInviteOpen(true)}>
                 发注册链接
+              </button>
+            )}
+            {viewer?.id !== selectedId && detail?.parent === viewer?.id && detail?.state === 'normal' && (
+              <button className="btn btn-danger btn-full" type="button" onClick={requestDelete}>
+                申请删除
               </button>
             )}
             <button className="btn btn-secondary btn-full" type="button" disabled>

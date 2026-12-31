@@ -454,3 +454,293 @@ routerAdd('GET', '/api/search', (e) => {
   results.sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'));
   return e.json(200, { ok: true, data: { results: results.slice(0, 50) } });
 }, $apis.requireAuth());
+
+// ---------------------------------------------------------------------------
+// Deletion requests
+// ---------------------------------------------------------------------------
+
+routerAdd('POST', '/api/deletion-requests', (e) => {
+    const h = require(__hooks + '/lib.js');
+  if (!h.isMemberAuth(e.auth)) return h.jsonError(e, 403, 'FORBIDDEN', '只有会员可以发起');
+  if (e.auth.getString('state') !== 'normal') return h.jsonError(e, 409, 'ACCOUNT_STATE', '当前账号状态不能发起删除');
+
+  const body = e.requestInfo().body || {};
+  const targetId = String(body.target_id || '').trim();
+  if (!targetId) return h.jsonError(e, 400, 'VALIDATION', '缺少目标节点');
+
+  let target;
+  try {
+    target = $app.findRecordById('members', targetId);
+  } catch (err) {
+    return h.jsonError(e, 404, 'NOT_FOUND', '目标节点不存在');
+  }
+  if (target.getBool('is_root')) return h.jsonError(e, 403, 'ROOT_PROTECTED', '根节点不能删除');
+  if (target.getString('parent') !== e.auth.id) return h.jsonError(e, 403, 'DELETE_NOT_CHILD', '只能对自己的直接下级发起');
+  if (target.getString('state') !== 'normal') return h.jsonError(e, 409, 'TARGET_STATE', '目标当前状态不能发起删除');
+  if (h.activeDeletionFor(targetId)) return h.jsonError(e, 409, 'DELETE_DUPLICATE', '该节点已有进行中的删除申请');
+  if (h.recentRejection(e.auth.id, targetId)) return h.jsonError(e, 429, 'DELETE_COOLDOWN', '对方拒绝后 3 天内不能再次发起');
+
+  const collection = $app.findCollectionByNameOrId('deletion_requests');
+  const request = new Record(collection);
+  request.set('requester', e.auth.id);
+  request.set('target', targetId);
+  request.set('status', 'pending');
+  request.set('requested_at', h.nowIso());
+  request.set('deadline_at', h.nowPlusDays(60));
+  $app.save(request);
+
+  target.set('state', 'pending');
+  $app.save(target);
+
+  h.revokeLinksForMember(targetId, 'target_request');
+  h.createNotification(
+    'member',
+    targetId,
+    'deletion.requested',
+    '你的节点正在被申请删除',
+    e.auth.getString('name') + ' 对你在网络中的节点发起了删除申请。请尽快处理：同意、暂缓或拒绝。',
+    { request: request.id, requester: e.auth.id },
+  );
+  h.writeAudit('member', e.auth.id, 'deletion.request', 'deletion_request', request.id, {}, { target: targetId });
+  return e.json(200, { ok: true, data: { request: h.deletionRequestPublic(request) } });
+}, $apis.requireAuth());
+
+routerAdd('GET', '/api/deletion-requests', (e) => {
+    const h = require(__hooks + '/lib.js');
+  if (!h.isMemberAuth(e.auth)) return h.jsonError(e, 403, 'FORBIDDEN', '只有会员可以查看');
+  const outgoing = $app.findRecordsByFilter('deletion_requests', 'requester = {:r}', '', 200, 0, { r: e.auth.id });
+  const incoming = $app.findRecordsByFilter('deletion_requests', 'target = {:t}', '', 200, 0, { t: e.auth.id });
+
+  const withNames = (record) => {
+    const out = h.deletionRequestPublic(record);
+    try {
+      out.requester_name = $app.findRecordById('members', record.getString('requester')).getString('name');
+    } catch (err) {
+      out.requester_name = '';
+    }
+    try {
+      out.target_name = $app.findRecordById('members', record.getString('target')).getString('name');
+    } catch (err) {
+      out.target_name = '';
+    }
+    return out;
+  };
+
+  return e.json(200, {
+    ok: true,
+    data: {
+      outgoing: outgoing.map(withNames),
+      incoming: incoming.map(withNames),
+    },
+  });
+}, $apis.requireAuth());
+
+routerAdd('POST', '/api/deletion-requests/{id}/respond', (e) => {
+    const h = require(__hooks + '/lib.js');
+  if (!h.isMemberAuth(e.auth)) return h.jsonError(e, 403, 'FORBIDDEN', '只有会员可以处理');
+  const id = e.request.pathValue('id');
+  let request;
+  try {
+    request = $app.findRecordById('deletion_requests', id);
+  } catch (err) {
+    return h.jsonError(e, 404, 'NOT_FOUND', '申请不存在');
+  }
+  if (request.getString('target') !== e.auth.id) return h.jsonError(e, 403, 'FORBIDDEN', '只能处理针对自己的申请');
+
+  const body = e.requestInfo().body || {};
+  const action = String(body.action || '');
+  const status = request.getString('status');
+  if (status !== 'pending' && status !== 'grace') return h.jsonError(e, 409, 'REQUEST_DONE', '这条申请已结束');
+
+  let target;
+  try {
+    target = $app.findRecordById('members', e.auth.id);
+  } catch (err) {
+    return h.jsonError(e, 404, 'NOT_FOUND', '账号不存在');
+  }
+
+  if (action === 'agree') {
+    request.set('status', 'agreed');
+    request.set('resolved_at', h.nowIso());
+    request.set('resolved_by', 'member:' + e.auth.id);
+    $app.save(request);
+    h.deleteMember(target, 'member', e.auth.id);
+    h.notifyAdmins('deletion.agreed', '会员已同意删除', target.getString('name') + ' 已同意删除，节点已移入回收站。', { request: id, target: target.id });
+    h.writeAudit('member', e.auth.id, 'deletion.agree', 'deletion_request', id, {}, { target: target.id });
+    return e.json(200, { ok: true, data: { request: h.deletionRequestPublic(request) } });
+  }
+
+  if (action === 'grace') {
+    if (status !== 'pending') return h.jsonError(e, 409, 'REQUEST_DONE', '已经暂缓过，不能再选');
+    const days = Number(body.grace_days);
+    if (days !== 30 && days !== 60) return h.jsonError(e, 400, 'VALIDATION', '暂缓期只能选 30 天或 60 天');
+    request.set('status', 'grace');
+    request.set('grace_days', days);
+    request.set('grace_started_at', h.nowIso());
+    request.set('deadline_at', h.nowPlusDays(days));
+    $app.save(request);
+    target.set('state', 'grace');
+    $app.save(target);
+    h.createNotification('member', request.getString('requester'), 'deletion.grace', '对方选择了暂缓删除', target.getString('name') + ' 选择了暂缓 ' + days + ' 天。', { request: id, target: target.id });
+    h.writeAudit('member', e.auth.id, 'deletion.grace', 'deletion_request', id, {}, { days: days });
+    return e.json(200, { ok: true, data: { request: h.deletionRequestPublic(request) } });
+  }
+
+  if (action === 'reject') {
+    request.set('status', 'rejected');
+    request.set('resolved_at', h.nowIso());
+    request.set('resolved_by', 'member:' + e.auth.id);
+    $app.save(request);
+    target.set('state', 'normal');
+    $app.save(target);
+    h.createNotification('member', request.getString('requester'), 'deletion.rejected', '对方拒绝了删除', target.getString('name') + ' 拒绝删除。3 天后才能再次发起。', { request: id, target: target.id });
+    h.writeAudit('member', e.auth.id, 'deletion.reject', 'deletion_request', id, {}, { target: target.id });
+    return e.json(200, { ok: true, data: { request: h.deletionRequestPublic(request) } });
+  }
+
+  return h.jsonError(e, 400, 'VALIDATION', 'action 必须是 agree、grace 或 reject');
+}, $apis.requireAuth());
+
+routerAdd('POST', '/api/deletion-requests/{id}/withdraw', (e) => {
+    const h = require(__hooks + '/lib.js');
+  if (!h.isMemberAuth(e.auth)) return h.jsonError(e, 403, 'FORBIDDEN', '只有会员可以撤回');
+  const id = e.request.pathValue('id');
+  let request;
+  try {
+    request = $app.findRecordById('deletion_requests', id);
+  } catch (err) {
+    return h.jsonError(e, 404, 'NOT_FOUND', '申请不存在');
+  }
+  if (request.getString('requester') !== e.auth.id) return h.jsonError(e, 403, 'FORBIDDEN', '只能撤回自己发起的申请');
+  const status = request.getString('status');
+  if (status !== 'pending' && status !== 'grace') return h.jsonError(e, 409, 'REQUEST_DONE', '这条申请已结束');
+
+  request.set('status', 'withdrawn');
+  request.set('resolved_at', h.nowIso());
+  request.set('resolved_by', 'member:' + e.auth.id);
+  $app.save(request);
+
+  let target;
+  try {
+    target = $app.findRecordById('members', request.getString('target'));
+    target.set('state', 'normal');
+    $app.save(target);
+  } catch (err) {
+    // target may already be gone
+  }
+
+  h.createNotification('member', request.getString('target'), 'deletion.withdrawn', '删除申请已撤回', e.auth.getString('name') + ' 撤回了删除申请。', { request: id });
+  h.writeAudit('member', e.auth.id, 'deletion.withdraw', 'deletion_request', id, {}, { target: request.getString('target') });
+  return e.json(200, { ok: true, data: { request: h.deletionRequestPublic(request) } });
+}, $apis.requireAuth());
+
+// ---------------------------------------------------------------------------
+// Admin: force delete / list requests / manual sweep
+// ---------------------------------------------------------------------------
+
+routerAdd('POST', '/api/admin/members/{id}/force-delete', (e) => {
+    const h = require(__hooks + '/lib.js');
+  if (!h.isAdminAuth(e.auth)) return h.jsonError(e, 403, 'FORBIDDEN', '需要管理员权限');
+  const id = e.request.pathValue('id');
+  let target;
+  try {
+    target = $app.findRecordById('members', id);
+  } catch (err) {
+    return h.jsonError(e, 404, 'NOT_FOUND', '节点不存在');
+  }
+  if (target.getBool('is_root')) return h.jsonError(e, 403, 'ROOT_PROTECTED', '根节点不能删除');
+  if (target.getString('state') === 'deleted') return h.jsonError(e, 409, 'TARGET_STATE', '节点已经删除');
+
+  const active = h.activeDeletionFor(id);
+  if (active) {
+    active.set('status', 'admin_deleted');
+    active.set('resolved_at', h.nowIso());
+    active.set('resolved_by', 'admin:' + e.auth.id);
+    $app.save(active);
+  }
+
+  h.deleteMember(target, 'admin', e.auth.id);
+  h.notifyAdmins('member.force_delete', '管理员强制删除', target.getString('name') + ' 已被强制删除，进入回收站。', { target: id });
+  h.writeAudit('admin', e.auth.id, 'member.force_delete', 'member', id, {}, { target: id });
+  return e.json(200, { ok: true, data: { deleted: true } });
+}, $apis.requireAuth());
+
+routerAdd('GET', '/api/admin/deletion-requests', (e) => {
+    const h = require(__hooks + '/lib.js');
+  if (!h.isAdminAuth(e.auth)) return h.jsonError(e, 403, 'FORBIDDEN', '需要管理员权限');
+  const list = $app.findRecordsByFilter('deletion_requests', '', '', 500, 0, {});
+  const data = list.map((record) => {
+    const out = h.deletionRequestPublic(record);
+    try {
+      out.requester_name = $app.findRecordById('members', record.getString('requester')).getString('name');
+    } catch (err) {
+      out.requester_name = '';
+    }
+    try {
+      out.target_name = $app.findRecordById('members', record.getString('target')).getString('name');
+    } catch (err) {
+      out.target_name = '';
+    }
+    return out;
+  });
+  return e.json(200, { ok: true, data: { requests: data } });
+}, $apis.requireAuth());
+
+routerAdd('POST', '/api/admin/deletion-sweep', (e) => {
+    const h = require(__hooks + '/lib.js');
+  if (!h.isAdminAuth(e.auth)) return h.jsonError(e, 403, 'FORBIDDEN', '需要管理员权限');
+  const count = h.sweepDeletions();
+  return e.json(200, { ok: true, data: { processed: count } });
+}, $apis.requireAuth());
+
+// ---------------------------------------------------------------------------
+// Periodic sweep: auto delete expired pending/grace requests
+// ---------------------------------------------------------------------------
+
+cronAdd('deletion_sweep', '*/1 * * * *', (e) => {
+  const h = require(__hooks + '/lib.js');
+  h.sweepDeletions();
+});
+
+routerAdd('POST', '/api/admin/members/{id}/restore', (e) => {
+    const h = require(__hooks + '/lib.js');
+  if (!h.isAdminAuth(e.auth)) return h.jsonError(e, 403, 'FORBIDDEN', '需要管理员权限');
+  const id = e.request.pathValue('id');
+  let target;
+  try {
+    target = $app.findRecordById('members', id);
+  } catch (err) {
+    return h.jsonError(e, 404, 'NOT_FOUND', '节点不存在');
+  }
+  if (target.getBool('is_root')) return h.jsonError(e, 403, 'ROOT_PROTECTED', '根节点不能恢复操作');
+  if (target.getString('state') !== 'deleted') return h.jsonError(e, 409, 'TARGET_STATE', '节点没有删除');
+
+  try {
+    h.restoreMember(target, 'admin', e.auth.id);
+    const fresh = $app.findRecordById('members', id);
+    return e.json(200, { ok: true, data: { member: h.memberPublic(fresh) } });
+  } catch (err) {
+    return h.jsonError(e, 409, 'RESTORE_FAILED', String(err));
+  }
+}, $apis.requireAuth());
+
+routerAdd('GET', '/api/admin/recycle', (e) => {
+    const h = require(__hooks + '/lib.js');
+  if (!h.isAdminAuth(e.auth)) return h.jsonError(e, 403, 'FORBIDDEN', '需要管理员权限');
+  const all = $app.findAllRecords('members');
+  const deleted = all.filter((m) => m.getString('state') === 'deleted');
+  const data = deleted.map((m) => {
+    const out = h.memberPublic(m);
+    out.deleted_at = m.getString('deleted_at');
+    out.deleted_by = m.getString('deleted_by');
+    return out;
+  });
+  return e.json(200, { ok: true, data: { members: data } });
+}, $apis.requireAuth());
+
+routerAdd('GET', '/api/admin/members', (e) => {
+    const h = require(__hooks + '/lib.js');
+  if (!h.isAdminAuth(e.auth)) return h.jsonError(e, 403, 'FORBIDDEN', '需要管理员权限');
+  const all = $app.findAllRecords('members');
+  return e.json(200, { ok: true, data: { members: all.map((m) => h.memberPublic(m)) } });
+}, $apis.requireAuth());

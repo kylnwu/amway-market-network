@@ -133,3 +133,62 @@
 1. 删除申请状态机：发起、同意、暂缓 30/60、拒绝、撤回、自动删除
 2. 回收站与恢复
 3. 管理员全树 / 成员列表 / 职级 / 审计
+
+---
+
+## 2026-12-31 16:30 · M4 删除申请状态机（后端 + 基础前端）
+
+### 完成
+
+后端 `server/pb_hooks`：
+
+- 删除申请：
+  - `POST /api/deletion-requests` 会员对直接下级发起
+  - `GET /api/deletion-requests` 我发起的 / 针对我的
+  - `POST /api/deletion-requests/{id}/respond` 同意 / 暂缓 30|60 天 / 拒绝
+  - `POST /api/deletion-requests/{id}/withdraw` 发起人撤回
+- 状态联动：
+  - 发起即 `pending`，目标变灰、链接失效、发通知
+  - 同意立即软删除，进回收站
+  - 暂缓写 `grace_days`、`deadline_at`
+  - 拒绝恢复 `normal`，3 天内同一发起人不能再对同一目标发起
+  - 撤回恢复 `normal`，不冷却
+- 删除上移：
+  - 删除节点整块移出，孩子第一个顶替槽位，其余追加末尾
+  - 删除节点 `parent` 指向自己（避免 `(parent, order_index)` 唯一索引冲突），`sponsor` 不变
+  - 恢复按 `sponsor` 收回整棵子树；已删除后代跳过，不改其状态
+  - 恢复时按 `birth_order` 重建兄弟顺序
+- 管理员：
+  - `POST /api/admin/members/{id}/force-delete`
+  - `POST /api/admin/members/{id}/restore`
+  - `GET /api/admin/recycle`
+  - `GET /api/admin/members`
+  - `GET /api/admin/deletion-requests`
+  - `POST /api/admin/deletion-sweep`
+- 自动任务：`cronAdd('deletion_sweep', '*/1 * * * *', ...)` 扫描到期申请
+- 前端：
+  - 删除申请横幅（同意 / 暂缓 30 / 暂缓 60 / 拒绝）
+  - 节点抽屉里，对直接下级显示“申请删除”
+  - 待确认/暂缓节点灰显
+
+### 验证
+
+- 发起 → 目标同意 → `state=deleted`，根的子节点顺序重排，0 唯一索引错误
+- 恢复删除节点 → `state=normal`，回原 `birth_order` 位置
+- 删除父节点（有子）→ 子节点上移；恢复父节点 → 子树回来
+- 暂缓 30 天 → 拒绝 → 再发起返回 429 `DELETE_COOLDOWN`
+- 手工把 deadline 改到过去 → `/api/admin/deletion-sweep` 自动删除 1 条
+- 浏览器：目标登录看到删除横幅；点“拒绝”后横幅消失、节点恢复
+
+### 当前问题
+
+- 删除节点的 `parent` 是它自己（内部约定），管理端显示时要注意；`sponsor` 才是恢复依据。
+- 管理员页面还没有回收站/成员/删除申请界面，只有 API。
+- 自动删除的 cron 还没在真实时间上等 60 天验证，只验证了 sweep 逻辑。
+- 撤销申请后旧链接不恢复，这个按规格实现。
+
+### 下次开始
+
+1. 管理端：全树画布 + 回收站 + 成员列表 + 删除申请
+2. 会员资料编辑（姓名/性别/头像/微信/城市/加入日期/职级）
+3. 职级管理 / 审计日志 / PWA

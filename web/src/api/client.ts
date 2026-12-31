@@ -78,6 +78,21 @@ export interface SearchResult {
   is_root: boolean;
 }
 
+export interface DeletionRequest {
+  id: string;
+  requester: string;
+  target: string;
+  status: string;
+  requested_at: string;
+  grace_days: number;
+  grace_started_at: string;
+  deadline_at: string;
+  resolved_at: string;
+  resolved_by: string;
+  requester_name?: string;
+  target_name?: string;
+}
+
 function getToken(): string | null {
   return localStorage.getItem('amway-tree-token');
 }
@@ -164,6 +179,24 @@ export const api = {
   },
   search(q: string) {
     return request<{ results: SearchResult[] }>(`/search?q=${encodeURIComponent(q)}`);
+  },
+  createDeletionRequest(targetId: string) {
+    return request<{ request: DeletionRequest }>('/deletion-requests', {
+      method: 'POST',
+      body: JSON.stringify({ target_id: targetId }),
+    });
+  },
+  deletionRequests() {
+    return request<{ outgoing: DeletionRequest[]; incoming: DeletionRequest[] }>('/deletion-requests');
+  },
+  respondDeletion(id: string, action: 'agree' | 'grace' | 'reject', graceDays?: number) {
+    return request<{ request: DeletionRequest }>(`/deletion-requests/${id}/respond`, {
+      method: 'POST',
+      body: JSON.stringify({ action, grace_days: graceDays }),
+    });
+  },
+  withdrawDeletion(id: string) {
+    return request<{ request: DeletionRequest }>(`/deletion-requests/${id}/withdraw`, { method: 'POST' });
   },
   adminRoot(payload: { name: string; phone: string; password: string; gender: string }) {
     return request<{ member: Member }>('/admin/root', {

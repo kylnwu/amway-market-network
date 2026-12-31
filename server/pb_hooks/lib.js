@@ -332,6 +332,301 @@ function linkStatus(link) {
   return 'active';
 }
 
+function toMillis(value) {
+  if (!value) return 0;
+  return new Date(String(value).replace(' ', 'T')).getTime();
+}
+
+function nowPlusDays(days) {
+  return new Date(Date.now() + days * 24 * 3600 * 1000).toISOString();
+}
+
+function createNotification(recipientType, recipientId, type, title, body, payload) {
+  const collection = $app.findCollectionByNameOrId('notifications');
+  const record = new Record(collection);
+  record.set('recipient_type', recipientType);
+  record.set('recipient_id', recipientId);
+  record.set('type', type);
+  record.set('title', title);
+  record.set('body', body);
+  record.set('payload', payload || {});
+  $app.save(record);
+  return record;
+}
+
+function notifyAdmins(type, title, body, payload) {
+  const admins = $app.findAllRecords('admins');
+  if (admins.length === 0) {
+    createNotification('admin', 'all', type, title, body, payload);
+    return;
+  }
+  admins.forEach((admin) => createNotification('admin', admin.id, type, title, body, payload));
+}
+
+function revokeLinksForMember(memberId, reason) {
+  const links = $app.findRecordsByFilter('invite_links', 'creator = {:creator}', '', 500, 0, { creator: memberId });
+  links.forEach((link) => {
+    if (link.getString('revoked_at')) return;
+    link.set('revoked_at', nowIso());
+    link.set('revoke_reason', reason);
+    $app.save(link);
+  });
+}
+
+function activeDeletionFor(targetId) {
+  const list = $app.findRecordsByFilter('deletion_requests', 'target = {:target}', '', 100, 0, { target: targetId });
+  for (const record of list) {
+    const status = record.getString('status');
+    if (status === 'pending' || status === 'grace') return record;
+  }
+  return null;
+}
+
+function recentRejection(requesterId, targetId) {
+  const list = $app.findRecordsByFilter('deletion_requests', 'target = {:target}', '', 100, 0, { target: targetId });
+  let latest = 0;
+  list.forEach((record) => {
+    if (record.getString('requester') !== requesterId) return;
+    if (record.getString('status') !== 'rejected') return;
+    latest = Math.max(latest, toMillis(record.getString('resolved_at')));
+  });
+  if (!latest) return false;
+  return Date.now() - latest < 3 * 24 * 3600 * 1000;
+}
+
+function moveChildrenUp(record) {
+  const recordId = record.id;
+  const parentId = record.getString('parent');
+  if (!parentId) return;
+  const parent = $app.findRecordById('members', parentId);
+
+  const allMembers = $app.findAllRecords('members');
+  const allSiblings = allMembers.filter((m) => m.getString('parent') === parentId);
+  const siblings = allSiblings.filter((m) => m.getString('state') !== 'deleted');
+  const slot = siblings.findIndex((m) => m.id === recordId);
+
+  const allChildren = allMembers.filter((m) => m.getString('parent') === recordId);
+  const children = allChildren.filter((m) => m.getString('state') !== 'deleted');
+
+  // Move the deleted record out of the parent's child list first. Point it
+  // at itself with a unique high order so it never collides with its own
+  // children or live siblings while we reorder.
+  record.set('parent', recordId);
+  record.set('order_index', maxOrderForParent(recordId) + 1);
+  $app.save(record);
+
+  const next = siblings.filter((m) => m.id !== recordId);
+  if (children.length > 0) {
+    const insertAt = slot < 0 ? next.length : Math.min(slot, next.length);
+    next.splice(insertAt, 0, children[0]);
+    for (let i = 1; i < children.length; i += 1) next.push(children[i]);
+  }
+
+  next.forEach((member, index) => {
+    member.set('parent', parentId);
+    member.set('order_index', index);
+    $app.save(member);
+  });
+
+  // The deleted record no longer participates in the parent's child list.
+  // Point parent at itself so the (parent, order_index) unique index never
+  // collides with live siblings. sponsor_id stays untouched for restore.
+  record.set('parent', recordId);
+  record.set('state', 'deleted');
+  record.set('deleted_at', nowIso());
+  record.set('token_version', record.getInt('token_version') + 1);
+  $app.save(record);
+  return parent;
+}
+
+function deleteMember(record, actorType, actorId) {
+  if (record.getBool('is_root')) throw new Error('root cannot be deleted');
+  const parent = moveChildrenUp(record);
+  record.set('deleted_by', actorType + ':' + (actorId || ''));
+  $app.save(record);
+  return parent;
+}
+
+function deletionRequestPublic(record) {
+  return {
+    id: record.id,
+    requester: record.getString('requester'),
+    target: record.getString('target'),
+    status: record.getString('status'),
+    requested_at: record.getString('requested_at'),
+    grace_days: record.getInt('grace_days'),
+    grace_started_at: record.getString('grace_started_at'),
+    deadline_at: record.getString('deadline_at'),
+    resolved_at: record.getString('resolved_at'),
+    resolved_by: record.getString('resolved_by'),
+  };
+}
+
+function sweepDeletions() {
+  const requests = $app.findRecordsByFilter('deletion_requests', '', '', 1000, 0, {});
+  let count = 0;
+  requests.forEach((request) => {
+    const status = request.getString('status');
+    if (status !== 'pending' && status !== 'grace') return;
+    const deadline = toMillis(request.getString('deadline_at'));
+    if (!deadline || deadline > Date.now()) return;
+
+    const targetId = request.getString('target');
+    let target;
+    try {
+      target = $app.findRecordById('members', targetId);
+    } catch (err) {
+      return;
+    }
+
+    request.set('status', 'auto_deleted');
+    request.set('resolved_at', nowIso());
+    request.set('resolved_by', 'system');
+    $app.save(request);
+
+    if (target.getString('state') !== 'deleted') {
+      deleteMember(target, 'system', '');
+    }
+
+    createNotification(
+      'member',
+      request.getString('requester'),
+      'deletion.auto',
+      '删除已自动完成',
+      target.getString('name') + ' 的 60 天期限已到，系统已自动删除。',
+      { request: request.id, target: targetId },
+    );
+    notifyAdmins(
+      'deletion.auto',
+      '删除已自动完成',
+      target.getString('name') + ' 已到期自动删除。',
+      { request: request.id, target: targetId },
+    );
+    writeAudit('system', '', 'deletion.auto', 'deletion_request', request.id, {}, { target: targetId });
+    count += 1;
+  });
+  return count;
+}
+
+function maxOrderForParent(parentId) {
+  let max = -1;
+  const list = $app.findRecordsByFilter('members', 'parent = {:parent}', '', 5000, 0, { parent: parentId });
+  list.forEach((m) => {
+    const value = m.getInt('order_index');
+    if (value > max) max = value;
+  });
+  return max;
+}
+
+function restoreMember(record, actorType, actorId) {
+  if (record.getBool('is_root')) throw new Error('root cannot be restored');
+  if (record.getString('state') !== 'deleted') throw new Error('not deleted');
+
+  const allBefore = $app.findAllRecords('members');
+  const beforeById = {};
+  allBefore.forEach((m) => { beforeById[m.id] = m; });
+
+  // New parent: sponsor if alive, otherwise nearest non-deleted sponsor ancestor.
+  let parentId = record.getString('sponsor');
+  let guard = 0;
+  while (parentId && guard < 5000) {
+    const candidate = beforeById[parentId];
+    if (candidate && candidate.getString('state') !== 'deleted') break;
+    parentId = candidate ? candidate.getString('sponsor') : '';
+    guard += 1;
+  }
+  if (!parentId) {
+    const root = allBefore.find((m) => m.getBool('is_root'));
+    parentId = root ? root.id : '';
+  }
+  if (!parentId) throw new Error('no parent for restore');
+
+  record.set('state', 'normal');
+  record.set('parent', parentId);
+  record.set('order_index', maxOrderForParent(parentId) + 1);
+  record.set('deleted_at', '');
+  record.set('deleted_by', '');
+  record.set('token_version', record.getInt('token_version') + 1);
+  $app.save(record);
+
+  const all = $app.findAllRecords('members');
+  const byId = {};
+  byId[record.id] = record;
+  all.forEach((m) => { if (!byId[m.id]) byId[m.id] = m; });
+
+  const bySponsor = {};
+  all.forEach((m) => {
+    const sponsor = m.getString('sponsor');
+    if (!sponsor) return;
+    if (!bySponsor[sponsor]) bySponsor[sponsor] = [];
+    bySponsor[sponsor].push(m);
+  });
+
+  // Collect every descendant by sponsor (including deleted nodes).
+  const subtree = [];
+  const stack = [record.id];
+  let step = 0;
+  while (stack.length && step < 20000) {
+    const id = stack.pop();
+    const kids = bySponsor[id] || [];
+    kids.forEach((kid) => {
+      subtree.push(kid);
+      stack.push(kid.id);
+    });
+    step += 1;
+  }
+
+  const touchedParents = {};
+  // Reattach every non-deleted descendant to its nearest non-deleted sponsor ancestor.
+  subtree.forEach((descendant) => {
+    if (descendant.getString('state') === 'deleted') return;
+    let p = descendant.getString('sponsor');
+    let inner = 0;
+    while (p && inner < 5000) {
+      const candidate = byId[p];
+      if (candidate && candidate.getString('state') !== 'deleted') break;
+      p = candidate ? candidate.getString('sponsor') : '';
+      inner += 1;
+    }
+    if (!p) return;
+    if (descendant.getString('parent') !== p) {
+      descendant.set('parent', p);
+      descendant.set('order_index', maxOrderForParent(p) + 1);
+      $app.save(descendant);
+    }
+    touchedParents[p] = true;
+  });
+  touchedParents[parentId] = true;
+
+  // Rebuild sibling order for touched parents by original birth_order.
+  Object.keys(touchedParents).forEach((pid) => {
+    const kids = $app.findRecordsByFilter('members', 'parent = {:parent}', 'birth_order', 5000, 0, { parent: pid });
+    const live = kids.filter((kid) => kid.getString('state') !== 'deleted');
+    // Move everyone to a high temporary order first, then assign 0..n.
+    // This avoids transient collisions with the (parent, order_index)
+    // unique index.
+    live.forEach((kid, index) => {
+      kid.set('order_index', 100000 + index);
+      $app.save(kid);
+    });
+    live.forEach((kid, index) => {
+      kid.set('order_index', index);
+      $app.save(kid);
+    });
+  });
+
+  createNotification(
+    'member',
+    record.id,
+    'member.restored',
+    '节点已恢复',
+    '管理员已恢复你的节点。上下级关系已按原注册关系收回。',
+    { member: record.id },
+  );
+  writeAudit(actorType || 'admin', actorId || '', 'member.restore', 'member', record.id, {}, { parent: parentId });
+  return record;
+}
+
 module.exports = {
   nowIso,
   jsonError,
@@ -355,4 +650,17 @@ module.exports = {
   activeLinkCount,
   linkStatus,
   visibleIds,
+  toMillis,
+  nowPlusDays,
+  createNotification,
+  notifyAdmins,
+  revokeLinksForMember,
+  activeDeletionFor,
+  recentRejection,
+  moveChildrenUp,
+  deleteMember,
+  deletionRequestPublic,
+  sweepDeletions,
+  restoreMember,
+  maxOrderForParent,
 };

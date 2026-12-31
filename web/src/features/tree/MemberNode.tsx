@@ -6,6 +6,7 @@ export type MemberNodeData = {
   color: string;
   descendants: number;
   isRoot: boolean;
+  state: string;
   hiddenDepth: boolean;
   hiddenWidth: number;
   onExpandDepth?: () => void;
@@ -17,7 +18,7 @@ export type MemberNodeType = Node<MemberNodeData, 'member'>;
 export function MemberNode({ data }: NodeProps<MemberNodeType>) {
   const shortName = Array.from(data.name).slice(0, 3).join('');
   return (
-    <div className={`member-node${data.isRoot ? ' member-node--root' : ''}`}>
+    <div className={`member-node${data.isRoot ? ' member-node--root' : ''}${data.state === 'pending' || data.state === 'grace' ? ' member-node--gray' : ''}`}>
       <Handle type="target" position={Position.Top} className="member-handle" isConnectable={false} />
       <div
         className="member-avatar"

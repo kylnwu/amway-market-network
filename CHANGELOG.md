@@ -18,6 +18,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - React login, invite registration, real tree canvas, node drawer, invite panel
 - Collapse: depth 30/+10, width 10/+1, ancestor 30/+10, localStorage
 - Search API and search panel
+- Deletion request state machine, soft delete, restore, recycle APIs, sweep cron
+- Deletion banner and request-delete UI
 
 ### Changed
 

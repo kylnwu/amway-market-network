@@ -863,3 +863,78 @@
   font-size: 10px;
   color: #8a8175;
 }
+
+/* ---------------------------------------------------------------
+   Deletion state
+   --------------------------------------------------------------- */
+.member-node--gray .member-avatar {
+  filter: grayscale(1);
+  opacity: 0.62;
+  box-shadow: 0 0 0 5px rgba(255, 255, 255, 0.02);
+}
+
+.member-node--gray .member-rank,
+.member-node--gray .member-count {
+  color: #6b7280;
+}
+
+.btn-danger {
+  color: #fff;
+  background: linear-gradient(135deg, #ef4444, #b91c1c);
+  box-shadow: 0 8px 20px rgba(185, 28, 28, 0.24);
+}
+
+.deletion-banner {
+  position: fixed;
+  left: 50%;
+  top: 80px;
+  transform: translateX(-50%);
+  z-index: 25;
+  width: min(680px, calc(100vw - 24px));
+  padding: 11px 14px;
+  border-radius: 14px;
+  border: 1px solid rgba(248, 113, 113, 0.35);
+  background: rgba(30, 10, 15, 0.9);
+  color: #fecaca;
+  font-size: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  backdrop-filter: blur(10px);
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.45);
+}
+
+.deletion-banner b {
+  color: #fff;
+}
+
+.deletion-banner-actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.deletion-banner-actions .btn {
+  padding: 7px 10px;
+  font-size: 10px;
+}
+
+@media (max-width: 720px) {
+  .deletion-banner {
+    top: 68px;
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .deletion-banner-actions {
+    justify-content: flex-start;
+  }
+}
+
+/* Some React Flow builds mark nodes visibility:hidden until measured; our
+   nodes always have layout dimensions, so keep them visible. */
+.react-flow__node {
+  visibility: visible !important;
+}
