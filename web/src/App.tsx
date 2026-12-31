@@ -11,9 +11,11 @@ import '@xyflow/react/dist/style.css';
 import './App.css';
 import { DEMO_MEMBERS, DEMO_SUBTITLE, DEMO_TITLE, descendantCounts } from './features/tree/demoData';
 import { MemberNode, type MemberNodeType } from './features/tree/MemberNode';
+import { BranchEdge } from './features/tree/BranchEdge';
 import { layoutTree } from './features/tree/layout';
 
 const nodeTypes = { member: MemberNode };
+const edgeTypes = { branch: BranchEdge };
 const X_GAP = 104;
 const Y_GAP = 132;
 
@@ -44,7 +46,7 @@ function App() {
       id: `${member.parentId}-${member.id}`,
       source: member.parentId as string,
       target: member.id,
-      type: 'smoothstep',
+      type: 'branch',
       style: { stroke: '#52627a', strokeWidth: 1.1 },
     }));
 
@@ -69,6 +71,7 @@ function App() {
           nodes={nodes}
           edges={edges}
           nodeTypes={nodeTypes}
+          edgeTypes={edgeTypes}
           fitView
           fitViewOptions={{ padding: 0.22 }}
           minZoom={0.15}
