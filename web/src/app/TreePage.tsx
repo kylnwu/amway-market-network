@@ -23,6 +23,7 @@ import { useAuthStore } from './auth';
 import { BranchEdge } from '../features/tree/BranchEdge';
 import { MemberNode, type MemberNodeType } from '../features/tree/MemberNode';
 import { layoutTree } from '../features/tree/layout';
+import { levelLabel, relativeLevel } from '../features/tree/level';
 import {
   computeCollapse,
   DEFAULT_DEPTH_BUDGET,
@@ -41,7 +42,7 @@ const Y_GAP = 132;
 
 interface NodeDetail {
   id: string;
-  name: string;
+  nickname: string;
   avatar: string;
   joined_at: string;
   rank_name: string;
@@ -133,7 +134,7 @@ function treeToFlow(
       y: positionMap[n.id]?.y ?? 0,
     },
     data: {
-      name: n.name,
+      nickname: n.nickname,
       rank: n.rankName,
       color: n.rankColor,
       descendants: n.descendants,
@@ -253,6 +254,7 @@ export function TreePage() {
 
   const detail = detailQuery.data as NodeDetail | undefined;
   const hiddenAncestors = data ? hiddenAncestorCount(data.nodes, data.viewer.id, expand.ancestorBudget) : 0;
+  const selectedLevel = data && selectedId ? relativeLevel(data.nodes, data.viewer.id, selectedId) : null;
   const incomingActive = (deletionQuery.data?.incoming || []).find(
     (request) => request.status === 'pending' || request.status === 'grace',
   );
@@ -296,7 +298,7 @@ export function TreePage() {
 
   const requestDelete = async () => {
     if (!detail || !viewer) return;
-    if (!window.confirm(`申请删除「${detail.name}」？对方会立即变灰，需对方确认或暂缓；到期未处理会自动删除。`)) return;
+    if (!window.confirm(`申请删除「${detail.nickname}」？对方会立即变灰，需对方确认或暂缓；到期未处理会自动删除。`)) return;
     try {
       await api.createDeletionRequest(detail.id);
       await treeQuery.refetch();
@@ -318,7 +320,7 @@ export function TreePage() {
           </div>
         </div>
         <div className="app-actions">
-          {viewer && <span className="app-user">{viewer.name} · {viewer.rank_name}</span>}
+          {viewer && <span className="app-user">{viewer.nickname} · {viewer.rank_name}</span>}
           <button className="btn btn-ghost" type="button" onClick={() => setSearchOpen(true)}>
             搜索
           </button>
@@ -334,7 +336,7 @@ export function TreePage() {
       {incomingActive && (
         <div className="deletion-banner">
           <div>
-            <b>{incomingActive.requester_name}</b> 申请删除你的节点
+            <b>{incomingActive.requester_nickname}</b> 申请删除你的节点
             {incomingActive.status === 'grace' && (
               <span>（已暂缓 {incomingActive.grace_days} 天，至 {shortDate(incomingActive.deadline_at)}）</span>
             )}
@@ -390,7 +392,8 @@ export function TreePage() {
               pannable
               zoomable
               nodeColor={(node) => {
-                const d = node.data as { color?: string } | undefined;
+                const d = node.data as { color?: string; state?: string } | undefined;
+                if (d?.state === 'pending' || d?.state === 'grace') return '#4b5563';
                 return d?.color ?? '#64748b';
               }}
               nodeStrokeWidth={0}
@@ -413,7 +416,7 @@ export function TreePage() {
           <div className="drawer-handle" />
           <div className="drawer-head">
             <div>
-              <div className="drawer-name">{detail?.name || '…'}</div>
+              <div className="drawer-name">{detail?.nickname || '…'}</div>
               <div className="drawer-rank">
                 <span className="rank-dot" style={{ background: detail?.rank_color || '#64748b' }} />
                 {detail?.rank_name || ''}
@@ -425,6 +428,7 @@ export function TreePage() {
           </div>
 
           <div className="drawer-rows">
+            <div><span>层级</span><b>{levelLabel(selectedLevel)}</b></div>
             <div><span>加入日期</span><b>{shortDate(detail?.joined_at || '') || '—'}</b></div>
             <div><span>手机号</span><b>{detail?.phone || '不可见'}</b></div>
             <div><span>微信号</span><b>{detail?.wechat || '—'}</b></div>
@@ -480,7 +484,7 @@ function SearchPanel({ onPick, onClose }: { onPick: (result: SearchResult) => vo
           className="search-input"
           value={query}
           onChange={(event) => setQuery(event.target.value)}
-          placeholder="输入姓名"
+          placeholder="输入昵称"
           autoFocus
         />
         <div className="search-results">
@@ -491,7 +495,7 @@ function SearchPanel({ onPick, onClose }: { onPick: (result: SearchResult) => vo
           {results.map((result) => (
             <button className="search-row" type="button" key={result.id} onClick={() => onPick(result)}>
               <span className="rank-dot" style={{ background: result.rank_color }} />
-              <span className="search-name">{result.name}</span>
+              <span className="search-name">{result.nickname}</span>
               <span className="search-rank">{result.rank_name}</span>
             </button>
           ))}

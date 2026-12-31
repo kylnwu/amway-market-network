@@ -77,7 +77,7 @@ function memberPublic(record) {
   const rank = rankInfo(record.getString('rank'));
   return {
     id: record.id,
-    name: record.getString('name'),
+    nickname: record.getString('nickname'),
     phone: record.getString('phone'),
     gender: record.getString('gender'),
     avatar: record.getString('avatar'),
@@ -104,7 +104,7 @@ function memberTreeItem(record, parentId, orderIndex, descendants) {
     parentId: parentId || null,
     orderIndex: orderIndex,
     isRoot: record.getBool('is_root'),
-    name: record.getString('name'),
+    nickname: record.getString('nickname'),
     rank: rank.id,
     rankName: rank.name,
     rankColor: rank.color,
@@ -275,7 +275,7 @@ function createMember(data) {
   record.set('emailVisibility', false);
   record.set('verified', true);
   record.setPassword(data.password);
-  record.set('name', data.name);
+  record.set('nickname', data.nickname);
   record.set('phone', data.phone);
   record.set('gender', data.gender);
   record.set('wechat', data.wechat || '');
@@ -493,13 +493,13 @@ function sweepDeletions() {
       request.getString('requester'),
       'deletion.auto',
       '删除已自动完成',
-      target.getString('name') + ' 的 60 天期限已到，系统已自动删除。',
+      target.getString('nickname') + ' 的 60 天期限已到，系统已自动删除。',
       { request: request.id, target: targetId },
     );
     notifyAdmins(
       'deletion.auto',
       '删除已自动完成',
-      target.getString('name') + ' 已到期自动删除。',
+      target.getString('nickname') + ' 已到期自动删除。',
       { request: request.id, target: targetId },
     );
     writeAudit('system', '', 'deletion.auto', 'deletion_request', request.id, {}, { target: targetId });

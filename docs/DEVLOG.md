@@ -192,3 +192,50 @@
 1. 管理端：全树画布 + 回收站 + 成员列表 + 删除申请
 2. 会员资料编辑（姓名/性别/头像/微信/城市/加入日期/职级）
 3. 职级管理 / 审计日志 / PWA
+
+
+---
+
+## 2026-12-31 16:55 · 昵称、抽屉层级、灰态修复 + 管理端第一版
+
+### 修复 / 调整
+
+- 姓名 → 昵称：
+  - 数据库 `members.name` 迁移为 `members.nickname`（新增迁移 `1798700010_rename_member_name_to_nickname.js`，复制旧数据后删旧字段）
+  - API 字段统一 `nickname`；删除申请里的 `requester_nickname` / `target_nickname`
+  - 注册、管理端创建根、管理端新增节点、搜索、抽屉、搜索框文案全部改“昵称”
+  - 接口兼容旧客户端：注册/创建类接口仍接受 `body.name` 兜底
+- 会员资料抽屉新增“层级”：
+  - 当前登录会员 = 0 层；向上 / 向下每远一层 +1
+  - 显示格式：`0 层（我）`、`N 层（上级）`、`N 层（下级）`
+  - 新文件 `web/src/features/tree/level.ts` + 3 个单元测试
+- 灰态：
+  - `pending` / `grace` 节点加 `member-node--gray`，头像 `grayscale(1) saturate(0)` + 透明度 0.58
+  - 整个节点 opacity 0.78，职级/子孙文字变灰，展开按钮同步变灰
+  - 小地图对 pending/grace 节点用灰色
+  - 复测：删除测试 = pending、暂缓测试 = grace，两者在画布上均为灰色（截图 `docs/assets/tree-level.png`）
+
+### 管理端第一版（M5 进行中）
+
+- 登录后进入全屏画布，默认加载全树（根为 0 层，深度 30 / 宽度 10 折叠）
+- 顶部只有一颗齿轮，菜单：成员管理、回收站、删除申请、职级管理（待做）、审计日志（待做）、退出
+- 成员管理面板：昵称/手机号搜索，显示职级与状态；点成员打开管理员资料抽屉
+- 管理员资料抽屉：状态、手机号、性别、微信号、城市、加入日期、父节点、推荐人；可“新建下级”或“强制删除”
+- 新建下级：昵称/手机号/初始密码/性别，只能挂在 normal 节点
+- 回收站面板：列出已删除节点，可恢复（恢复按推荐关系收回原子树）
+- 删除申请面板：列出全部申请及状态，可手动触发“立即执行到期扫描”
+- 前端 API 新增：adminMembers / adminRecycle / adminDeletionRequests / adminForceDelete / adminRestore / adminSweep
+- 折叠状态存 `localStorage: amway-admin:expand`
+
+### 验证
+
+- `pnpm lint / typecheck / test / build` 全绿（13 个测试）
+- 浏览器实测：管理员登录 → 全树画布 11 个节点（根 + 10 个默认子节点）→ 菜单 → 成员管理 20 人 → 点成员看资料 → 回收站 1 人 → 删除申请 5 条
+- 截图：`docs/assets/admin-tree.png`、`docs/assets/admin-members.png`
+
+### 当前问题 / 下一步
+
+- 管理端刷新保持登录：新增 `amway-admin-session` 标记；管理员登录后刷新不再回登录页
+- 职级管理、审计日志接口和界面还没做
+- 管理员资料“编辑资料”还没做；会员自己改资料也还没做
+- 管理端全树 10k 节点性能未压测

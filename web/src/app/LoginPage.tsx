@@ -21,6 +21,7 @@ export function LoginPage() {
     try {
       const result = await api.loginMember(phone.trim(), password);
       setAuthToken(result.token);
+      localStorage.removeItem('amway-admin-session');
       navigate('/', { replace: true });
     } catch (err) {
       setError(err instanceof ApiError ? err.message : '登录失败');

@@ -14,7 +14,7 @@ export class ApiError extends Error {
 
 export interface Member {
   id: string;
-  name: string;
+  nickname: string;
   phone: string;
   gender: string;
   avatar: string;
@@ -39,7 +39,7 @@ export interface TreeNode {
   parentId: string | null;
   orderIndex: number;
   isRoot: boolean;
-  name: string;
+  nickname: string;
   rank: string;
   rankName: string;
   rankColor: string;
@@ -71,7 +71,7 @@ export interface AdminSession {
 
 export interface SearchResult {
   id: string;
-  name: string;
+  nickname: string;
   rank_name: string;
   rank_color: string;
   state: string;
@@ -89,8 +89,8 @@ export interface DeletionRequest {
   deadline_at: string;
   resolved_at: string;
   resolved_by: string;
-  requester_name?: string;
-  target_name?: string;
+  requester_nickname?: string;
+  target_nickname?: string;
 }
 
 function getToken(): string | null {
@@ -147,7 +147,7 @@ export const api = {
   },
   register(payload: {
     token: string;
-    name: string;
+    nickname: string;
     phone: string;
     password: string;
     gender: string;
@@ -198,7 +198,7 @@ export const api = {
   withdrawDeletion(id: string) {
     return request<{ request: DeletionRequest }>(`/deletion-requests/${id}/withdraw`, { method: 'POST' });
   },
-  adminRoot(payload: { name: string; phone: string; password: string; gender: string }) {
+  adminRoot(payload: { nickname: string; phone: string; password: string; gender: string }) {
     return request<{ member: Member }>('/admin/root', {
       method: 'POST',
       body: JSON.stringify(payload),
@@ -207,9 +207,27 @@ export const api = {
   adminTree() {
     return request<{ nodes: TreeNode[]; rootId: string }>('/admin/tree');
   },
+  adminMembers() {
+    return request<{ members: Member[] }>('/admin/members');
+  },
+  adminRecycle() {
+    return request<{ members: (Member & { deleted_at?: string; deleted_by?: string })[] }>('/admin/recycle');
+  },
+  adminDeletionRequests() {
+    return request<{ requests: DeletionRequest[] }>('/admin/deletion-requests');
+  },
+  adminForceDelete(id: string) {
+    return request<{ deleted: boolean }>(`/admin/members/${id}/force-delete`, { method: 'POST' });
+  },
+  adminRestore(id: string) {
+    return request<{ member: Member }>(`/admin/members/${id}/restore`, { method: 'POST' });
+  },
+  adminSweep() {
+    return request<{ processed: number }>('/admin/deletion-sweep', { method: 'POST' });
+  },
   adminCreateNode(payload: {
     parent_id: string;
-    name: string;
+    nickname: string;
     phone: string;
     password: string;
     gender: string;

@@ -1,7 +1,7 @@
 import { Handle, Position, type Node, type NodeProps } from '@xyflow/react';
 
 export type MemberNodeData = {
-  name: string;
+  nickname: string;
   rank: string;
   color: string;
   descendants: number;
@@ -16,9 +16,14 @@ export type MemberNodeData = {
 export type MemberNodeType = Node<MemberNodeData, 'member'>;
 
 export function MemberNode({ data }: NodeProps<MemberNodeType>) {
-  const shortName = Array.from(data.name).slice(0, 3).join('');
+  const shortName = Array.from(data.nickname).slice(0, 3).join('');
+  const state = String(data.state || '').toLowerCase();
+  const isGray = state === 'pending' || state === 'grace';
   return (
-    <div className={`member-node${data.isRoot ? ' member-node--root' : ''}${data.state === 'pending' || data.state === 'grace' ? ' member-node--gray' : ''}`}>
+    <div
+      className={`member-node${data.isRoot ? ' member-node--root' : ''}${isGray ? ' member-node--gray' : ''}`}
+      data-state={state || 'normal'}
+    >
       <Handle type="target" position={Position.Top} className="member-handle" isConnectable={false} />
       <div
         className="member-avatar"

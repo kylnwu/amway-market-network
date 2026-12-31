@@ -96,7 +96,7 @@ routerAdd('POST', '/api/register', (e) => {
   try {
     const body = e.requestInfo().body || {};
     const token = String(body.token || '').trim();
-    const name = String(body.name || '').trim();
+    const name = String(body.nickname || body.name || '').trim();
     const phone = String(body.phone || '').trim();
     const password = String(body.password || '');
     const gender = String(body.gender || '');
@@ -104,7 +104,7 @@ routerAdd('POST', '/api/register', (e) => {
     const city = String(body.city || '').trim();
 
     if (!token) return h.jsonError(e, 400, 'VALIDATION', '缺少注册链接');
-    if (!name) return h.jsonError(e, 400, 'VALIDATION', '请填写姓名');
+    if (!name) return h.jsonError(e, 400, 'VALIDATION', '请填写昵称');
     if (!/^[0-9+\- ]{6,20}$/.test(phone)) return h.jsonError(e, 400, 'VALIDATION', '手机号格式不正确');
     if (!h.validatePasswordStrength(password)) return h.jsonError(e, 400, 'VALIDATION', '密码至少 8 位，需包含字母和数字');
     if (gender !== 'male' && gender !== 'female') return h.jsonError(e, 400, 'VALIDATION', '请选择性别');
@@ -128,7 +128,7 @@ routerAdd('POST', '/api/register', (e) => {
     if (creator.getString('state') !== 'normal') return h.jsonError(e, 410, 'LINK_INVALID', '链接已失效');
 
     const member = h.createMember({
-      name: name,
+      nickname: name,
       phone: phone,
       password: password,
       gender: gender,
@@ -146,7 +146,7 @@ routerAdd('POST', '/api/register', (e) => {
     $app.save(link);
 
     h.writeAudit('member', member.id, 'member.register', 'member', member.id, {}, {
-      name: name,
+      nickname: name,
       phone: phone,
       sponsor: creatorId,
       invited_by_link: link.id,
@@ -306,7 +306,7 @@ routerAdd('GET', '/api/nodes/{id}', (e) => {
     ok: true,
     data: {
       id: target.id,
-      name: target.getString('name'),
+      nickname: target.getString('nickname'),
       avatar: target.getString('avatar'),
       joined_at: target.getString('joined_at'),
       rank: rank.id,
@@ -336,7 +336,7 @@ routerAdd('POST', '/api/admin/root', (e) => {
   if (existing) return h.jsonError(e, 409, 'ROOT_EXISTS', '根节点已存在');
 
   const body = e.requestInfo().body || {};
-  const name = String(body.name || '').trim();
+  const name = String(body.nickname || body.name || '').trim();
   const phone = String(body.phone || '').trim();
   const password = String(body.password || '');
   const gender = String(body.gender || '');
@@ -346,7 +346,7 @@ routerAdd('POST', '/api/admin/root', (e) => {
   if (!h.uniquePhone(phone)) return h.jsonError(e, 409, 'PHONE_TAKEN', '手机号已占用');
 
   const root = h.createMember({
-    name: name,
+    nickname: name,
     phone: phone,
     password: password,
     gender: gender,
@@ -358,7 +358,7 @@ routerAdd('POST', '/api/admin/root', (e) => {
     rank: h.defaultRankId(),
   });
   h.writeSetting('root_member_id', root.id);
-  h.writeAudit('admin', e.auth.id, 'member.create_root', 'member', root.id, {}, { name: name, phone: phone });
+  h.writeAudit('admin', e.auth.id, 'member.create_root', 'member', root.id, {}, { nickname: name, phone: phone });
   return e.json(200, { ok: true, data: { member: h.memberPublic(root) } });
 }, $apis.requireAuth());
 
@@ -371,7 +371,7 @@ routerAdd('POST', '/api/admin/nodes', (e) => {
   if (!h.isAdminAuth(e.auth)) return h.jsonError(e, 403, 'FORBIDDEN', '需要管理员权限');
   const body = e.requestInfo().body || {};
   const parentId = String(body.parent_id || '').trim();
-  const name = String(body.name || '').trim();
+  const name = String(body.nickname || body.name || '').trim();
   const phone = String(body.phone || '').trim();
   const password = String(body.password || '');
   const gender = String(body.gender || '');
@@ -390,7 +390,7 @@ routerAdd('POST', '/api/admin/nodes', (e) => {
   if (parent.getString('state') !== 'normal') return h.jsonError(e, 409, 'PARENT_STATE', '父节点当前不能新增下级');
 
   const member = h.createMember({
-    name: name,
+    nickname: name,
     phone: phone,
     password: password,
     gender: gender,
@@ -399,7 +399,7 @@ routerAdd('POST', '/api/admin/nodes', (e) => {
     birth_order: h.nextBirthOrder(parentId),
     order_index: h.nextOrderIndex(parentId),
   });
-  h.writeAudit('admin', e.auth.id, 'member.create', 'member', member.id, {}, { name: name, phone: phone, parent: parentId });
+  h.writeAudit('admin', e.auth.id, 'member.create', 'member', member.id, {}, { nickname: name, phone: phone, parent: parentId });
   return e.json(200, { ok: true, data: { member: h.memberPublic(member) } });
 }, $apis.requireAuth());
 
@@ -436,14 +436,14 @@ routerAdd('GET', '/api/search', (e) => {
 
   const results = [];
   source.forEach((m) => {
-    const name = m.getString('name').toLowerCase();
+    const name = m.getString('nickname').toLowerCase();
     const phone = m.getString('phone').toLowerCase();
     const matched = asAdmin ? name.indexOf(q) >= 0 || phone.indexOf(q) >= 0 : name.indexOf(q) >= 0;
     if (!matched) return;
     const rank = h.rankInfo(m.getString('rank'));
     results.push({
       id: m.id,
-      name: m.getString('name'),
+      nickname: m.getString('nickname'),
       rank_name: rank.name,
       rank_color: rank.color,
       state: m.getString('state') || 'normal',
@@ -451,7 +451,7 @@ routerAdd('GET', '/api/search', (e) => {
     });
   });
 
-  results.sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'));
+  results.sort((a, b) => a.nickname.localeCompare(b.nickname, 'zh-CN'));
   return e.json(200, { ok: true, data: { results: results.slice(0, 50) } });
 }, $apis.requireAuth());
 
@@ -498,7 +498,7 @@ routerAdd('POST', '/api/deletion-requests', (e) => {
     targetId,
     'deletion.requested',
     '你的节点正在被申请删除',
-    e.auth.getString('name') + ' 对你在网络中的节点发起了删除申请。请尽快处理：同意、暂缓或拒绝。',
+    e.auth.getString('nickname') + ' 对你在网络中的节点发起了删除申请。请尽快处理：同意、暂缓或拒绝。',
     { request: request.id, requester: e.auth.id },
   );
   h.writeAudit('member', e.auth.id, 'deletion.request', 'deletion_request', request.id, {}, { target: targetId });
@@ -514,14 +514,14 @@ routerAdd('GET', '/api/deletion-requests', (e) => {
   const withNames = (record) => {
     const out = h.deletionRequestPublic(record);
     try {
-      out.requester_name = $app.findRecordById('members', record.getString('requester')).getString('name');
+      out.requester_nickname = $app.findRecordById('members', record.getString('requester')).getString('nickname');
     } catch (err) {
-      out.requester_name = '';
+      out.requester_nickname = '';
     }
     try {
-      out.target_name = $app.findRecordById('members', record.getString('target')).getString('name');
+      out.target_nickname = $app.findRecordById('members', record.getString('target')).getString('nickname');
     } catch (err) {
-      out.target_name = '';
+      out.target_nickname = '';
     }
     return out;
   };
@@ -565,7 +565,7 @@ routerAdd('POST', '/api/deletion-requests/{id}/respond', (e) => {
     request.set('resolved_by', 'member:' + e.auth.id);
     $app.save(request);
     h.deleteMember(target, 'member', e.auth.id);
-    h.notifyAdmins('deletion.agreed', '会员已同意删除', target.getString('name') + ' 已同意删除，节点已移入回收站。', { request: id, target: target.id });
+    h.notifyAdmins('deletion.agreed', '会员已同意删除', target.getString('nickname') + ' 已同意删除，节点已移入回收站。', { request: id, target: target.id });
     h.writeAudit('member', e.auth.id, 'deletion.agree', 'deletion_request', id, {}, { target: target.id });
     return e.json(200, { ok: true, data: { request: h.deletionRequestPublic(request) } });
   }
@@ -581,7 +581,7 @@ routerAdd('POST', '/api/deletion-requests/{id}/respond', (e) => {
     $app.save(request);
     target.set('state', 'grace');
     $app.save(target);
-    h.createNotification('member', request.getString('requester'), 'deletion.grace', '对方选择了暂缓删除', target.getString('name') + ' 选择了暂缓 ' + days + ' 天。', { request: id, target: target.id });
+    h.createNotification('member', request.getString('requester'), 'deletion.grace', '对方选择了暂缓删除', target.getString('nickname') + ' 选择了暂缓 ' + days + ' 天。', { request: id, target: target.id });
     h.writeAudit('member', e.auth.id, 'deletion.grace', 'deletion_request', id, {}, { days: days });
     return e.json(200, { ok: true, data: { request: h.deletionRequestPublic(request) } });
   }
@@ -593,7 +593,7 @@ routerAdd('POST', '/api/deletion-requests/{id}/respond', (e) => {
     $app.save(request);
     target.set('state', 'normal');
     $app.save(target);
-    h.createNotification('member', request.getString('requester'), 'deletion.rejected', '对方拒绝了删除', target.getString('name') + ' 拒绝删除。3 天后才能再次发起。', { request: id, target: target.id });
+    h.createNotification('member', request.getString('requester'), 'deletion.rejected', '对方拒绝了删除', target.getString('nickname') + ' 拒绝删除。3 天后才能再次发起。', { request: id, target: target.id });
     h.writeAudit('member', e.auth.id, 'deletion.reject', 'deletion_request', id, {}, { target: target.id });
     return e.json(200, { ok: true, data: { request: h.deletionRequestPublic(request) } });
   }
@@ -629,7 +629,7 @@ routerAdd('POST', '/api/deletion-requests/{id}/withdraw', (e) => {
     // target may already be gone
   }
 
-  h.createNotification('member', request.getString('target'), 'deletion.withdrawn', '删除申请已撤回', e.auth.getString('name') + ' 撤回了删除申请。', { request: id });
+  h.createNotification('member', request.getString('target'), 'deletion.withdrawn', '删除申请已撤回', e.auth.getString('nickname') + ' 撤回了删除申请。', { request: id });
   h.writeAudit('member', e.auth.id, 'deletion.withdraw', 'deletion_request', id, {}, { target: request.getString('target') });
   return e.json(200, { ok: true, data: { request: h.deletionRequestPublic(request) } });
 }, $apis.requireAuth());
@@ -660,7 +660,7 @@ routerAdd('POST', '/api/admin/members/{id}/force-delete', (e) => {
   }
 
   h.deleteMember(target, 'admin', e.auth.id);
-  h.notifyAdmins('member.force_delete', '管理员强制删除', target.getString('name') + ' 已被强制删除，进入回收站。', { target: id });
+  h.notifyAdmins('member.force_delete', '管理员强制删除', target.getString('nickname') + ' 已被强制删除，进入回收站。', { target: id });
   h.writeAudit('admin', e.auth.id, 'member.force_delete', 'member', id, {}, { target: id });
   return e.json(200, { ok: true, data: { deleted: true } });
 }, $apis.requireAuth());
@@ -672,14 +672,14 @@ routerAdd('GET', '/api/admin/deletion-requests', (e) => {
   const data = list.map((record) => {
     const out = h.deletionRequestPublic(record);
     try {
-      out.requester_name = $app.findRecordById('members', record.getString('requester')).getString('name');
+      out.requester_nickname = $app.findRecordById('members', record.getString('requester')).getString('nickname');
     } catch (err) {
-      out.requester_name = '';
+      out.requester_nickname = '';
     }
     try {
-      out.target_name = $app.findRecordById('members', record.getString('target')).getString('name');
+      out.target_nickname = $app.findRecordById('members', record.getString('target')).getString('nickname');
     } catch (err) {
-      out.target_name = '';
+      out.target_nickname = '';
     }
     return out;
   });

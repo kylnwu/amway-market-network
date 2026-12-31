@@ -14,7 +14,7 @@ function node(id: string, parentId: string | null, orderIndex: number, isRoot = 
     parentId,
     orderIndex,
     isRoot,
-    name: id,
+    nickname: id,
     rank: '',
     rankName: '',
     rankColor: '#000000',

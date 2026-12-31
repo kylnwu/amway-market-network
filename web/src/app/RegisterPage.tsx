@@ -23,7 +23,7 @@ export function RegisterPage() {
     try {
       const result = await api.register({
         token,
-        name: name.trim(),
+        nickname: name.trim(),
         phone: phone.trim(),
         password,
         gender,
@@ -31,6 +31,7 @@ export function RegisterPage() {
         city: city.trim(),
       });
       setAuthToken(result.token);
+      localStorage.removeItem('amway-admin-session');
       navigate('/', { replace: true });
     } catch (err) {
       setError(err instanceof ApiError ? err.message : '注册失败');
@@ -67,8 +68,8 @@ export function RegisterPage() {
 
         <div className="field-row">
           <label className="field">
-            <span>姓名 *</span>
-            <input value={name} onChange={(e) => setName(e.target.value)} maxLength={40} placeholder="最多 3 个字会显示在圆圈里" required />
+            <span>昵称 *</span>
+            <input value={name} onChange={(e) => setName(e.target.value)} maxLength={40} placeholder="昵称最多 3 个字会显示在圆圈里" required />
           </label>
           <label className="field">
             <span>手机号 *</span>

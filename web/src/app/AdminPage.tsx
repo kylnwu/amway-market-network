@@ -1,20 +1,187 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { api, ApiError, setToken } from '../api/client';
+import {
+  Background,
+  BackgroundVariant,
+  Controls,
+  MiniMap,
+  ReactFlow,
+  type Edge,
+  type ReactFlowInstance,
+} from '@xyflow/react';
+import '@xyflow/react/dist/style.css';
+import {
+  api,
+  ApiError,
+  setToken,
+  type DeletionRequest,
+  type Member,
+  type TreeNode,
+} from '../api/client';
+import { BranchEdge } from '../features/tree/BranchEdge';
+import { MemberNode, type MemberNodeType } from '../features/tree/MemberNode';
+import { layoutTree } from '../features/tree/layout';
+import {
+  computeCollapse,
+  DEFAULT_DEPTH_BUDGET,
+  DEFAULT_WIDTH,
+  DEPTH_STEP,
+  WIDTH_STEP,
+  type ExpandState,
+} from '../features/tree/collapse';
+
+const nodeTypes = { member: MemberNode };
+const edgeTypes = { branch: BranchEdge };
+const X_GAP = 104;
+const Y_GAP = 132;
+const ADMIN_EXPAND_KEY = 'amway-admin:expand';
+
+type Panel = 'members' | 'recycle' | 'requests';
+
+interface AdminNodeDetail {
+  id: string;
+  nickname: string;
+  phone: string;
+  gender: string;
+  avatar: string;
+  wechat: string;
+  city: string;
+  joined_at: string;
+  rank_name: string;
+  rank_color: string;
+  state: string;
+  is_root: boolean;
+  parent: string;
+  sponsor: string;
+  note: string;
+}
+
+function shortDate(value: string): string {
+  if (!value) return '';
+  const date = new Date(value.replace(' ', 'T'));
+  if (Number.isNaN(date.getTime())) return value;
+  return date.toLocaleDateString('zh-CN');
+}
+
+function stateLabel(state: string): string {
+  switch (state) {
+    case 'pending':
+      return '待确认删除';
+    case 'grace':
+      return '暂缓期';
+    case 'deleted':
+      return '已删除';
+    default:
+      return '正常';
+  }
+}
+
+function requestStatusLabel(status: string): string {
+  switch (status) {
+    case 'pending':
+      return '待确认';
+    case 'grace':
+      return '暂缓中';
+    case 'agreed':
+      return '已同意';
+    case 'rejected':
+      return '已拒绝';
+    case 'withdrawn':
+      return '已撤回';
+    case 'auto_deleted':
+      return '到期自动删除';
+    case 'admin_deleted':
+      return '管理员删除';
+    default:
+      return status;
+  }
+}
+
+function defaultAdminExpand(): ExpandState {
+  return { branchBudget: {}, widthCount: {}, ancestorBudget: 9999 };
+}
+
+function loadAdminExpand(): ExpandState {
+  try {
+    const raw = localStorage.getItem(ADMIN_EXPAND_KEY);
+    if (!raw) return defaultAdminExpand();
+    const parsed = JSON.parse(raw) as Partial<ExpandState>;
+    return {
+      branchBudget: parsed.branchBudget || {},
+      widthCount: parsed.widthCount || {},
+      ancestorBudget: 9999,
+    };
+  } catch {
+    return defaultAdminExpand();
+  }
+}
+
+function adminTreeToFlow(
+  nodes: TreeNode[],
+  rootId: string,
+  expand: ExpandState,
+  onExpandDepth: (branchId: string) => void,
+  onExpandWidth: (nodeId: string) => void,
+): { flowNodes: MemberNodeType[]; edges: Edge[] } {
+  const collapse = computeCollapse(nodes, rootId, expand);
+  const visibleNodes = nodes.filter((node) => collapse.visible.has(node.id));
+
+  const layout = layoutTree(
+    visibleNodes.map((node) => ({
+      id: node.id,
+      parentId: node.id === rootId ? null : node.parentId,
+      orderIndex: node.orderIndex,
+      isRoot: node.id === rootId,
+    })),
+  );
+
+  const flowNodes: MemberNodeType[] = visibleNodes.map((node) => {
+    const position = layout.positions[node.id] || { x: 0, y: 0 };
+    return {
+      id: node.id,
+      type: 'member',
+      position: { x: position.x * X_GAP, y: position.y * Y_GAP },
+      data: {
+        nickname: node.nickname,
+        rank: node.rankName,
+        color: node.rankColor,
+        descendants: node.descendants,
+        isRoot: node.isRoot,
+        state: node.state,
+        hiddenDepth: collapse.descendantCollapsed.has(node.id),
+        hiddenWidth: collapse.widthCollapsed.get(node.id) ?? 0,
+        onExpandDepth: () => {
+          const branchId = collapse.branchOf.get(node.id) ?? node.id;
+          onExpandDepth(branchId);
+        },
+        onExpandWidth: () => onExpandWidth(node.id),
+      },
+      draggable: false,
+      connectable: false,
+    };
+  });
+
+  const edges: Edge[] = visibleNodes
+    .filter((node) => node.parentId && collapse.visible.has(node.parentId))
+    .map((node) => ({
+      id: `${node.parentId}-${node.id}`,
+      source: node.parentId as string,
+      target: node.id,
+      type: 'branch',
+      style: { stroke: '#52627a', strokeWidth: 1.1 },
+    }));
+
+  return { flowNodes, edges };
+}
 
 export function AdminPage() {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
-  const [authed, setAuthed] = useState(false);
+  const [authed, setAuthed] = useState(
+    () => Boolean(localStorage.getItem('amway-admin-session')) && Boolean(localStorage.getItem('amway-tree-token')),
+  );
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
-
-  const treeQuery = useQuery({
-    queryKey: ['admin-tree'],
-    queryFn: api.adminTree,
-    enabled: authed,
-    retry: false,
-  });
 
   const login = async (event: FormEvent) => {
     event.preventDefault();
@@ -23,6 +190,7 @@ export function AdminPage() {
     try {
       const result = await api.loginAdmin(username.trim(), password);
       setToken(result.token);
+      localStorage.setItem('amway-admin-session', '1');
       setAuthed(true);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : '登录失败');
@@ -62,55 +230,573 @@ export function AdminPage() {
     );
   }
 
-  if (treeQuery.isLoading) {
-    return <div className="admin-page"><div className="canvas-state">加载全树…</div></div>;
-  }
+  return (
+    <AdminConsole
+      onLogout={() => {
+        setToken(null);
+        localStorage.removeItem('amway-admin-session');
+        setAuthed(false);
+      }}
+    />
+  );
+}
 
-  if (treeQuery.isError) {
-    return (
-      <div className="admin-page">
-        <div className="canvas-state">
-          {treeQuery.error instanceof ApiError ? treeQuery.error.message : '加载失败'}
-        </div>
-        <button className="btn btn-ghost" type="button" onClick={() => { setToken(null); setAuthed(false); }}>
-          重新登录
-        </button>
-      </div>
-    );
-  }
+function AdminConsole({ onLogout }: { onLogout: () => void }) {
+  const [panel, setPanel] = useState<Panel | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [createParent, setCreateParent] = useState<string | null>(null);
+  const [expand, setExpand] = useState<ExpandState>(() => loadAdminExpand());
+  const flowRef = useRef<ReactFlowInstance<MemberNodeType, Edge> | null>(null);
+
+  const treeQuery = useQuery({
+    queryKey: ['admin-tree'],
+    queryFn: api.adminTree,
+    retry: false,
+  });
+
+  useEffect(() => {
+    const err = treeQuery.error;
+    if (err instanceof ApiError && (err.status === 401 || err.status === 403)) onLogout();
+  }, [treeQuery.error, onLogout]);
+
+  useEffect(() => {
+    localStorage.setItem(ADMIN_EXPAND_KEY, JSON.stringify(expand));
+  }, [expand]);
+
+  const detailQuery = useQuery({
+    queryKey: ['admin-node', selectedId],
+    queryFn: () => api.node(selectedId as string),
+    enabled: Boolean(selectedId),
+    retry: false,
+  });
+
+  const membersQuery = useQuery({
+    queryKey: ['admin-members'],
+    queryFn: api.adminMembers,
+    enabled: panel === 'members',
+    retry: false,
+  });
+
+  const recycleQuery = useQuery({
+    queryKey: ['admin-recycle'],
+    queryFn: api.adminRecycle,
+    enabled: panel === 'recycle',
+    retry: false,
+  });
+
+  const requestsQuery = useQuery({
+    queryKey: ['admin-requests'],
+    queryFn: api.adminDeletionRequests,
+    enabled: panel === 'requests',
+    retry: false,
+  });
 
   const data = treeQuery.data;
+  const detail = detailQuery.data as AdminNodeDetail | undefined;
+
+  const { flowNodes, edges } = useMemo(() => {
+    if (!data?.rootId) return { flowNodes: [], edges: [] };
+    return adminTreeToFlow(
+      data.nodes,
+      data.rootId,
+      expand,
+      (branchId) => {
+        setExpand((prev) => ({
+          ...prev,
+          branchBudget: {
+            ...prev.branchBudget,
+            [branchId]: (prev.branchBudget[branchId] ?? DEFAULT_DEPTH_BUDGET) + DEPTH_STEP,
+          },
+        }));
+      },
+      (nodeId) => {
+        setExpand((prev) => ({
+          ...prev,
+          widthCount: {
+            ...prev.widthCount,
+            [nodeId]: (prev.widthCount[nodeId] ?? DEFAULT_WIDTH) + WIDTH_STEP,
+          },
+        }));
+      },
+    );
+  }, [data, expand]);
+
+  const refresh = async () => {
+    await treeQuery.refetch();
+    if (selectedId) await detailQuery.refetch();
+    if (panel === 'members') await membersQuery.refetch();
+    if (panel === 'recycle') await recycleQuery.refetch();
+    if (panel === 'requests') await requestsQuery.refetch();
+  };
+
+  const openPanel = (next: Panel) => {
+    setMenuOpen(false);
+    setSelectedId(null);
+    setPanel(next);
+  };
+
+  const nicknameOf = (id: string): string => {
+    if (!id) return '—';
+    return data?.nodes.find((node) => node.id === id)?.nickname || '—';
+  };
+
+  const forceDelete = async () => {
+    if (!detail) return;
+    if (!window.confirm(`强制删除「${detail.nickname}」？孩子会上移，节点进入回收站，可恢复。`)) return;
+    try {
+      await api.adminForceDelete(detail.id);
+      setSelectedId(null);
+      await refresh();
+    } catch (err) {
+      window.alert(err instanceof ApiError ? err.message : '操作失败');
+    }
+  };
+
+  const restoreMember = async (member: Member) => {
+    if (!window.confirm(`恢复「${member.nickname}」？会按推荐关系收回原子树。`)) return;
+    try {
+      await api.adminRestore(member.id);
+      await refresh();
+    } catch (err) {
+      window.alert(err instanceof ApiError ? err.message : '恢复失败');
+    }
+  };
+
+  const sweep = async () => {
+    try {
+      const result = await api.adminSweep();
+      window.alert(`已处理 ${result.processed} 条到期申请`);
+      await refresh();
+    } catch (err) {
+      window.alert(err instanceof ApiError ? err.message : '扫描失败');
+    }
+  };
+
   const hasRoot = Boolean(data?.rootId);
 
   return (
-    <div className="admin-page">
-      <header className="app-bar app-bar-static">
-        <div className="app-brand">
-          <div className="app-brand-mark">盛</div>
-          <div>
-            <div className="app-brand-title">管理端</div>
-            <div className="app-brand-sub">安利市场网络图</div>
+    <div className="app-shell admin-shell">
+      <main className="canvas-wrap" aria-label="安利市场网络图管理端">
+        {treeQuery.isLoading && <div className="canvas-state">加载全树…</div>}
+        {treeQuery.isError && (
+          <div className="canvas-state">
+            {treeQuery.error instanceof ApiError ? treeQuery.error.message : '加载失败'}
           </div>
+        )}
+
+        {data && !hasRoot && (
+          <div className="admin-empty">
+            <div className="admin-card">
+              <div className="auth-heading">创建根节点</div>
+              <div className="auth-hint">系统还是空的。根节点是真实会员，不是管理员；创建后不可删除。</div>
+              <RootForm onCreated={() => treeQuery.refetch()} />
+            </div>
+          </div>
+        )}
+
+        {data && hasRoot && (
+          <ReactFlow
+            nodes={flowNodes}
+            edges={edges}
+            nodeTypes={nodeTypes}
+            edgeTypes={edgeTypes}
+            defaultViewport={{ x: window.innerWidth / 2, y: 130, zoom: 0.62 }}
+            onInit={(instance) => {
+              flowRef.current = instance;
+            }}
+            minZoom={0.1}
+            maxZoom={1.8}
+            nodesDraggable={false}
+            nodesConnectable={false}
+            elementsSelectable
+            onNodeClick={(_, node) => setSelectedId(node.id)}
+            proOptions={{ hideAttribution: true }}
+          >
+            <Background variant={BackgroundVariant.Dots} gap={26} size={1} color="#1e2a3d" />
+            <MiniMap
+              pannable
+              zoomable
+              nodeColor={(node) => {
+                const d = node.data as { color?: string; state?: string } | undefined;
+                if (d?.state === 'pending' || d?.state === 'grace') return '#4b5563';
+                return d?.color ?? '#64748b';
+              }}
+              nodeStrokeWidth={0}
+              maskColor="rgba(4, 8, 15, 0.72)"
+              style={{ background: '#0a111d', border: '1px solid rgba(148,163,184,.16)' }}
+            />
+            <Controls showInteractive={false} />
+          </ReactFlow>
+        )}
+        {data && hasRoot && (
+          <div className="canvas-hint">管理端全树 · 拖动平移 · 滚轮缩放 · 点节点看资料</div>
+        )}
+      </main>
+
+      <button
+        className="admin-gear"
+        type="button"
+        aria-label="管理菜单"
+        onClick={() => setMenuOpen((open) => !open)}
+      >
+        <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+          <path
+            fill="currentColor"
+            d="M19.4 13a7.8 7.8 0 0 0 0-2l2-1.5-2-3.5-2.4 1a7.6 7.6 0 0 0-1.7-1L15 3h-4l-.3 2.4a7.6 7.6 0 0 0-1.7 1l-2.4-1-2 3.5 2 1.5a7.8 7.8 0 0 0 0 2l-2 1.5 2 3.5 2.4-1a7.6 7.6 0 0 0 1.7 1L11 21h4l.3-2.4a7.6 7.6 0 0 0 1.7-1l2.4 1 2-3.5-2-1.5ZM13 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7Z"
+          />
+        </svg>
+      </button>
+
+      {menuOpen && (
+        <>
+          <div className="admin-menu-backdrop" onClick={() => setMenuOpen(false)} />
+          <div className="admin-menu" role="menu">
+            <div className="admin-menu-title">管理端</div>
+            <button type="button" role="menuitem" onClick={() => openPanel('members')}>
+              成员管理
+            </button>
+            <button type="button" role="menuitem" onClick={() => openPanel('recycle')}>
+              回收站
+            </button>
+            <button type="button" role="menuitem" onClick={() => openPanel('requests')}>
+              删除申请
+            </button>
+            <button type="button" role="menuitem" disabled>
+              职级管理（下一步）
+            </button>
+            <button type="button" role="menuitem" disabled>
+              审计日志（下一步）
+            </button>
+            <div className="admin-menu-sep" />
+            <button type="button" role="menuitem" onClick={onLogout}>
+              退出登录
+            </button>
+          </div>
+        </>
+      )}
+
+      {panel === 'members' && (
+        <MembersPanel
+          members={membersQuery.data?.members || []}
+          loading={membersQuery.isLoading}
+          onClose={() => setPanel(null)}
+          onPick={(id) => {
+            setPanel(null);
+            setSelectedId(id);
+          }}
+        />
+      )}
+
+      {panel === 'recycle' && (
+        <RecyclePanel
+          members={recycleQuery.data?.members || []}
+          loading={recycleQuery.isLoading}
+          onClose={() => setPanel(null)}
+          onRestore={restoreMember}
+        />
+      )}
+
+      {panel === 'requests' && (
+        <RequestsPanel
+          requests={requestsQuery.data?.requests || []}
+          loading={requestsQuery.isLoading}
+          onClose={() => setPanel(null)}
+          onSweep={sweep}
+        />
+      )}
+
+      {selectedId && (
+        <aside className="node-drawer admin-drawer" aria-label="节点资料">
+          <div className="drawer-head">
+            <div>
+              <div className="drawer-name">{detail?.nickname || '…'}</div>
+              <div className="drawer-rank">
+                <span className="rank-dot" style={{ background: detail?.rank_color || '#64748b' }} />
+                {detail?.rank_name || ''}
+                {detail?.state && detail.state !== 'normal' && (
+                  <span className={`state-tag state-${detail.state}`}>{stateLabel(detail.state)}</span>
+                )}
+              </div>
+            </div>
+            <button className="icon-btn" type="button" onClick={() => setSelectedId(null)} aria-label="关闭">
+              ×
+            </button>
+          </div>
+
+          <div className="drawer-rows">
+            <div><span>状态</span><b>{detail ? stateLabel(detail.state) : '…'}</b></div>
+            <div><span>手机号</span><b>{detail?.phone || '—'}</b></div>
+            <div><span>性别</span><b>{detail?.gender === 'female' ? '女' : detail?.gender === 'male' ? '男' : '—'}</b></div>
+            <div><span>微信号</span><b>{detail?.wechat || '—'}</b></div>
+            <div><span>城市</span><b>{detail?.city || '—'}</b></div>
+            <div><span>加入日期</span><b>{shortDate(detail?.joined_at || '') || '—'}</b></div>
+            <div><span>父节点</span><b>{nicknameOf(detail?.parent || '')}</b></div>
+            <div><span>推荐人</span><b>{nicknameOf(detail?.sponsor || '')}</b></div>
+            {detail?.note && <div><span>备注</span><b>{detail.note}</b></div>}
+          </div>
+
+          <div className="drawer-actions">
+            {detail?.state === 'normal' && (
+              <button className="btn btn-primary btn-full" type="button" onClick={() => setCreateParent(detail.id)}>
+                新建下级
+              </button>
+            )}
+            {detail && !detail.is_root && detail.state !== 'deleted' && (
+              <button className="btn btn-danger btn-full" type="button" onClick={forceDelete}>
+                强制删除
+              </button>
+            )}
+            <button className="btn btn-secondary btn-full" type="button" disabled>
+              编辑资料（下一步）
+            </button>
+          </div>
+        </aside>
+      )}
+
+      {createParent && (
+        <CreateNodeModal
+          parentId={createParent}
+          parentNickname={nicknameOf(createParent)}
+          onClose={() => setCreateParent(null)}
+          onCreated={async () => {
+            setCreateParent(null);
+            await refresh();
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+function MembersPanel({
+  members,
+  loading,
+  onClose,
+  onPick,
+}: {
+  members: Member[];
+  loading: boolean;
+  onClose: () => void;
+  onPick: (id: string) => void;
+}) {
+  const [query, setQuery] = useState('');
+  const keyword = query.trim().toLowerCase();
+  const filtered = members.filter((member) => {
+    if (!keyword) return true;
+    return member.nickname.toLowerCase().includes(keyword) || member.phone.toLowerCase().includes(keyword);
+  });
+
+  return (
+    <aside className="admin-side-panel">
+      <div className="drawer-head">
+        <div>
+          <div className="drawer-name">成员管理</div>
+          <div className="drawer-sub">共 {members.length} 位 · 可按昵称或手机号查</div>
         </div>
-        <button className="btn btn-ghost" type="button" onClick={() => { setToken(null); setAuthed(false); }}>
-          退出
+        <button className="icon-btn" type="button" onClick={onClose} aria-label="关闭">
+          ×
         </button>
-      </header>
+      </div>
+      <input
+        className="search-input"
+        value={query}
+        onChange={(event) => setQuery(event.target.value)}
+        placeholder="搜昵称或手机号"
+      />
+      <div className="admin-list">
+        {loading && <div className="drawer-sub">加载中…</div>}
+        {!loading && filtered.length === 0 && <div className="drawer-sub">没找到成员。</div>}
+        {filtered.map((member) => (
+          <button className="admin-row" type="button" key={member.id} onClick={() => onPick(member.id)}>
+            <span className="rank-dot" style={{ background: member.rank_color }} />
+            <span className="admin-row-main">
+              <b>{member.nickname}</b>
+              <small>
+                {member.phone} · {member.rank_name}
+              </small>
+            </span>
+            <span className={`state-pill state-pill--${member.state}`}>{stateLabel(member.state)}</span>
+          </button>
+        ))}
+      </div>
+    </aside>
+  );
+}
 
-      {!hasRoot && (
-        <div className="admin-card">
-          <div className="auth-heading">创建根节点</div>
-          <div className="auth-hint">系统还是空的。根节点是真实会员，不是管理员；创建后不可删除。</div>
-          <RootForm onCreated={() => treeQuery.refetch()} />
+function RecyclePanel({
+  members,
+  loading,
+  onClose,
+  onRestore,
+}: {
+  members: (Member & { deleted_at?: string; deleted_by?: string })[];
+  loading: boolean;
+  onClose: () => void;
+  onRestore: (member: Member) => void;
+}) {
+  return (
+    <aside className="admin-side-panel">
+      <div className="drawer-head">
+        <div>
+          <div className="drawer-name">回收站</div>
+          <div className="drawer-sub">已删除节点永久保留，可随时恢复。</div>
         </div>
-      )}
+        <button className="icon-btn" type="button" onClick={onClose} aria-label="关闭">
+          ×
+        </button>
+      </div>
+      <div className="admin-list">
+        {loading && <div className="drawer-sub">加载中…</div>}
+        {!loading && members.length === 0 && <div className="drawer-sub">回收站是空的。</div>}
+        {members.map((member) => (
+          <div className="admin-row admin-row--static" key={member.id}>
+            <span className="rank-dot" style={{ background: member.rank_color }} />
+            <span className="admin-row-main">
+              <b>{member.nickname}</b>
+              <small>
+                {member.phone} · {member.rank_name}
+                {member.deleted_at ? ` · ${shortDate(member.deleted_at)} 删除` : ''}
+              </small>
+            </span>
+            <button className="btn btn-ghost admin-row-action" type="button" onClick={() => onRestore(member)}>
+              恢复
+            </button>
+          </div>
+        ))}
+      </div>
+    </aside>
+  );
+}
 
-      {hasRoot && (
-        <div className="admin-card">
-          <div className="auth-heading">根节点已创建</div>
-          <div className="auth-hint">当前节点数：{data?.nodes.length ?? 0}。管理端全树画布、成员管理、职级管理、回收站、审计日志待接。</div>
+function RequestsPanel({
+  requests,
+  loading,
+  onClose,
+  onSweep,
+}: {
+  requests: DeletionRequest[];
+  loading: boolean;
+  onClose: () => void;
+  onSweep: () => void;
+}) {
+  return (
+    <aside className="admin-side-panel">
+      <div className="drawer-head">
+        <div>
+          <div className="drawer-name">删除申请</div>
+          <div className="drawer-sub">共 {requests.length} 条 · 到期由系统自动处理</div>
         </div>
-      )}
+        <button className="icon-btn" type="button" onClick={onClose} aria-label="关闭">
+          ×
+        </button>
+      </div>
+      <button className="btn btn-ghost admin-sweep" type="button" onClick={onSweep}>
+        立即执行到期扫描
+      </button>
+      <div className="admin-list">
+        {loading && <div className="drawer-sub">加载中…</div>}
+        {!loading && requests.length === 0 && <div className="drawer-sub">还没有删除申请。</div>}
+        {requests.map((request) => (
+          <div className="request-row" key={request.id}>
+            <div className="request-head">
+              <b>{request.requester_nickname || '—'}</b>
+              <span>→</span>
+              <b>{request.target_nickname || '—'}</b>
+              <span className={`state-pill state-pill--${request.status}`}>{requestStatusLabel(request.status)}</span>
+            </div>
+            <div className="request-meta">
+              发起 {shortDate(request.requested_at)}
+              {request.grace_days ? ` · 暂缓 ${request.grace_days} 天` : ''}
+              {request.deadline_at ? ` · 截止 ${shortDate(request.deadline_at)}` : ''}
+            </div>
+          </div>
+        ))}
+      </div>
+    </aside>
+  );
+}
+
+function CreateNodeModal({
+  parentId,
+  parentNickname,
+  onClose,
+  onCreated,
+}: {
+  parentId: string;
+  parentNickname: string;
+  onClose: () => void;
+  onCreated: () => void;
+}) {
+  const [nickname, setNickname] = useState('');
+  const [phone, setPhone] = useState('');
+  const [password, setPassword] = useState('');
+  const [gender, setGender] = useState('male');
+  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(false);
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    setError('');
+    setLoading(true);
+    try {
+      await api.adminCreateNode({
+        parent_id: parentId,
+        nickname: nickname.trim(),
+        phone: phone.trim(),
+        password,
+        gender,
+      });
+      onCreated();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : '创建失败');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <div className="overlay" onClick={onClose}>
+      <form className="invite-panel admin-modal" onClick={(event) => event.stopPropagation()} onSubmit={submit}>
+        <div className="drawer-head">
+          <div>
+            <div className="drawer-name">新建下级</div>
+            <div className="drawer-sub">挂在「{parentNickname}」下面，追加到末尾。</div>
+          </div>
+          <button className="icon-btn" type="button" onClick={onClose} aria-label="关闭">
+            ×
+          </button>
+        </div>
+        <label className="field">
+          <span>昵称</span>
+          <input value={nickname} onChange={(event) => setNickname(event.target.value)} maxLength={40} required />
+        </label>
+        <label className="field">
+          <span>手机号</span>
+          <input value={phone} onChange={(event) => setPhone(event.target.value)} inputMode="tel" required />
+        </label>
+        <label className="field">
+          <span>初始密码</span>
+          <input
+            type="password"
+            value={password}
+            onChange={(event) => setPassword(event.target.value)}
+            placeholder="至少 8 位，含字母和数字"
+            required
+          />
+        </label>
+        <label className="field">
+          <span>性别</span>
+          <select value={gender} onChange={(event) => setGender(event.target.value)}>
+            <option value="male">男</option>
+            <option value="female">女</option>
+          </select>
+        </label>
+        {error && <div className="form-error">{error}</div>}
+        <button className="btn btn-primary btn-full" type="submit" disabled={loading}>
+          {loading ? '创建中...' : '创建节点'}
+        </button>
+      </form>
     </div>
   );
 }
@@ -128,7 +814,7 @@ function RootForm({ onCreated }: { onCreated: () => void }) {
     setError('');
     setLoading(true);
     try {
-      await api.adminRoot({ name: name.trim(), phone: phone.trim(), password, gender });
+      await api.adminRoot({ nickname: name.trim(), phone: phone.trim(), password, gender });
       onCreated();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : '创建失败');
@@ -140,8 +826,8 @@ function RootForm({ onCreated }: { onCreated: () => void }) {
   return (
     <form className="admin-form" onSubmit={submit}>
       <label className="field">
-        <span>创始人姓名</span>
-        <input value={name} onChange={(e) => setName(e.target.value)} required />
+        <span>创始人昵称</span>
+        <input value={name} onChange={(e) => setName(e.target.value)} maxLength={40} required />
       </label>
       <label className="field">
         <span>手机号</span>
@@ -149,7 +835,13 @@ function RootForm({ onCreated }: { onCreated: () => void }) {
       </label>
       <label className="field">
         <span>密码</span>
-        <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="至少 8 位，含字母和数字" required />
+        <input
+          type="password"
+          value={password}
+          onChange={(e) => setPassword(e.target.value)}
+          placeholder="至少 8 位，含字母和数字"
+          required
+        />
       </label>
       <label className="field">
         <span>性别</span>
