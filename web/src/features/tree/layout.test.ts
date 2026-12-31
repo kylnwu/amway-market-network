@@ -141,3 +141,23 @@ describe('layoutTree', () => {
     expect(findCollisions(nodes, result.positions)).toEqual([]);
   });
 });
+
+describe('layoutTree scale', () => {
+  it('handles 10,000 random nodes with no collisions', () => {
+    const nodes = makeRandomTree(10000, 20, 11);
+    const result = layoutTree(nodes);
+    expect(findCollisions(nodes, result.positions)).toEqual([]);
+    expect(Object.keys(result.positions).length).toBe(10000);
+  });
+});
+
+describe('layoutTree depth', () => {
+  it('handles a 1,000-layer chain', () => {
+    const nodes: LayoutNode[] = [node('n0', null, 0, true)];
+    for (let i = 1; i < 1000; i += 1) nodes.push(node(`n${i}`, `n${i - 1}`, 0));
+    const result = layoutTree(nodes);
+    expect(result.positions.n999.x).toBe(0);
+    expect(result.positions.n999.y).toBe(999);
+    expect(findCollisions(nodes, result.positions)).toEqual([]);
+  });
+});
