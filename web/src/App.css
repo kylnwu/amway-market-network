@@ -1612,3 +1612,53 @@
     border-radius: 13px;
   }
 }
+
+.request-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 8px;
+}
+
+.request-reject {
+  padding: 5px 10px;
+  font-size: 10px;
+  color: #b91c1c;
+  border-color: rgba(185, 28, 28, 0.22);
+}
+
+.request-reject:hover {
+  background: #fef2f2;
+}
+
+/* ---------------------------------------------------------------
+   Refold
+   --------------------------------------------------------------- */
+.canvas-refold {
+  position: absolute;
+  left: 50%;
+  bottom: 46px;
+  transform: translateX(-50%);
+  z-index: 12;
+  border: 1px solid rgba(148, 163, 184, 0.24);
+  background: rgba(15, 23, 42, 0.72);
+  color: #cbd5e1;
+  border-radius: 999px;
+  padding: 6px 12px;
+  font-size: 10px;
+  letter-spacing: 0.2px;
+  backdrop-filter: blur(8px);
+  cursor: pointer;
+}
+
+.canvas-refold:hover {
+  background: rgba(30, 41, 59, 0.95);
+  color: #f8fafc;
+}
+
+@media (max-width: 720px) {
+  .canvas-refold {
+    bottom: 42px;
+    font-size: 10px;
+    padding: 5px 10px;
+  }
+}

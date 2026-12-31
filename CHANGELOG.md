@@ -30,6 +30,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Avatar upload for members and admins, avatar display in drawers
 - Deployment assets: systemd unit, Nginx config, backup script, deploy guide
 - `partnerctl` CLI: counts, admin create/reset-password, reset with RESET-ALL confirmation
+- Admin can reject pending/grace deletion requests
+- All views can reset expansions with a refold button
 - Tree API optimization for 10k nodes (single children map, in-memory ancestor walk, rank cache)
 
 ### Changed

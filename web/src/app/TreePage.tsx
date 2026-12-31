@@ -298,6 +298,13 @@ export function TreePage() {
     }, 160);
   };
 
+  const refold = () => {
+    setExpand(defaultExpand());
+    window.setTimeout(() => {
+      flowRef.current?.setCenter(0, 0, { zoom: 0.9, duration: 400 });
+    }, 120);
+  };
+
   const respondDeletion = async (action: 'agree' | 'grace' | 'reject', graceDays?: number) => {
     if (!incomingActive) return;
     if (action === 'agree' && !window.confirm('同意删除后，你的节点会进入回收站，账号停用。确定吗？')) return;
@@ -433,6 +440,11 @@ export function TreePage() {
           </button>
         )}
         {data && <div className="canvas-hint">拖动平移 · 滚轮缩放 · 点节点看资料 · 展开看更多</div>}
+        {data && (
+          <button className="canvas-refold" type="button" onClick={refold} title="恢复默认折叠状态">
+            重新折叠
+          </button>
+        )}
       </main>
 
       {selectedId && (

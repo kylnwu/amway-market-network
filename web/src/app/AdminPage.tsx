@@ -83,7 +83,7 @@ function stateLabel(state: string): string {
   }
 }
 
-function requestStatusLabel(status: string): string {
+function requestStatusLabel(status: string, resolvedBy = ''): string {
   switch (status) {
     case 'pending':
       return '待确认';
@@ -92,7 +92,7 @@ function requestStatusLabel(status: string): string {
     case 'agreed':
       return '已同意';
     case 'rejected':
-      return '已拒绝';
+      return resolvedBy.indexOf('admin:') === 0 ? '管理员已拒绝' : '已拒绝';
     case 'withdrawn':
       return '已撤回';
     case 'auto_deleted':
@@ -299,7 +299,7 @@ function AdminConsole({ onLogout }: { onLogout: () => void }) {
   const requestsQuery = useQuery({
     queryKey: ['admin-requests'],
     queryFn: api.adminDeletionRequests,
-    enabled: panel === 'requests',
+    enabled: panel === 'requests' || Boolean(selectedId),
     retry: false,
   });
 
@@ -312,6 +312,9 @@ function AdminConsole({ onLogout }: { onLogout: () => void }) {
 
   const data = treeQuery.data;
   const detail = detailQuery.data as AdminNodeDetail | undefined;
+  const selectedRequest = (requestsQuery.data?.requests || []).find(
+    (request) => request.target === selectedId && (request.status === 'pending' || request.status === 'grace'),
+  );
 
   const { flowNodes, edges } = useMemo(() => {
     if (!data?.rootId) return { flowNodes: [], edges: [] };
@@ -414,6 +417,25 @@ function AdminConsole({ onLogout }: { onLogout: () => void }) {
     }
   };
 
+  const refold = () => {
+    setExpand(defaultAdminExpand());
+    window.setTimeout(() => {
+      flowRef.current?.setCenter(0, 0, { zoom: 0.62, duration: 400 });
+    }, 120);
+  };
+
+  const rejectRequest = async (request: DeletionRequest) => {
+    const targetName = request.target_nickname || '该会员';
+    if (!window.confirm(`拒绝「${targetName}」的删除申请？目标节点会恢复正常，发起人 3 天内不能再次发起。`)) return;
+    try {
+      await api.adminRejectDeletion(request.id);
+      await refresh();
+      await requestsQuery.refetch();
+    } catch (err) {
+      window.alert(err instanceof ApiError ? err.message : '操作失败');
+    }
+  };
+
   const hasRoot = Boolean(data?.rootId);
 
   return (
@@ -473,6 +495,11 @@ function AdminConsole({ onLogout }: { onLogout: () => void }) {
         {data && hasRoot && (
           <div className="canvas-hint">管理端全树 · 拖动平移 · 滚轮缩放 · 点节点看资料</div>
         )}
+        {data && hasRoot && (
+          <button className="canvas-refold" type="button" onClick={refold} title="恢复默认折叠状态">
+            重新折叠
+          </button>
+        )}
       </main>
 
       <button
@@ -508,6 +535,9 @@ function AdminConsole({ onLogout }: { onLogout: () => void }) {
             </button>
             <button type="button" role="menuitem" onClick={() => openPanel('audit')}>
               审计日志
+            </button>
+            <button type="button" role="menuitem" onClick={() => { setMenuOpen(false); refold(); }}>
+              重新折叠
             </button>
             <div className="admin-menu-sep" />
             <button type="button" role="menuitem" onClick={() => { setMenuOpen(false); setPasswordOpen(true); }}>
@@ -547,6 +577,7 @@ function AdminConsole({ onLogout }: { onLogout: () => void }) {
           loading={requestsQuery.isLoading}
           onClose={() => setPanel(null)}
           onSweep={sweep}
+          onReject={rejectRequest}
         />
       )}
 
@@ -614,6 +645,11 @@ function AdminConsole({ onLogout }: { onLogout: () => void }) {
             {detail && !detail.is_root && detail.state !== 'deleted' && (
               <button className="btn btn-danger btn-full" type="button" onClick={forceDelete}>
                 强制删除
+              </button>
+            )}
+            {detail && selectedRequest && (
+              <button className="btn btn-ghost btn-full" type="button" onClick={() => rejectRequest(selectedRequest)}>
+                拒绝删除申请
               </button>
             )}
             {detail && (
@@ -819,11 +855,13 @@ function RequestsPanel({
   loading,
   onClose,
   onSweep,
+  onReject,
 }: {
   requests: DeletionRequest[];
   loading: boolean;
   onClose: () => void;
   onSweep: () => void;
+  onReject: (request: DeletionRequest) => void;
 }) {
   return (
     <aside className="admin-side-panel">
@@ -848,13 +886,22 @@ function RequestsPanel({
               <b>{request.requester_nickname || '—'}</b>
               <span>→</span>
               <b>{request.target_nickname || '—'}</b>
-              <span className={`state-pill state-pill--${request.status}`}>{requestStatusLabel(request.status)}</span>
+              <span className={`state-pill state-pill--${request.status}`}>
+                {requestStatusLabel(request.status, request.resolved_by)}
+              </span>
             </div>
             <div className="request-meta">
               发起 {shortDate(request.requested_at)}
               {request.grace_days ? ` · 暂缓 ${request.grace_days} 天` : ''}
               {request.deadline_at ? ` · 截止 ${shortDate(request.deadline_at)}` : ''}
             </div>
+            {(request.status === 'pending' || request.status === 'grace') && (
+              <div className="request-actions">
+                <button className="btn btn-ghost request-reject" type="button" onClick={() => onReject(request)}>
+                  拒绝申请
+                </button>
+              </div>
+            )}
           </div>
         ))}
       </div>
@@ -1287,6 +1334,7 @@ const AUDIT_ACTIONS: Record<string, string> = {
   'deletion.reject': '拒绝删除',
   'deletion.withdraw': '撤回申请',
   'deletion.agree': '同意删除',
+  'deletion.admin_reject': '管理员拒绝删除',
   'deletion.auto': '到期自动删除',
   'rank.create': '新增职级',
   'rank.update': '编辑职级',

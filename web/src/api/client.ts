@@ -295,6 +295,11 @@ export const api = {
   adminDeletionRequests() {
     return request<{ requests: DeletionRequest[] }>('/admin/deletion-requests');
   },
+  adminRejectDeletion(id: string) {
+    return request<{ request: DeletionRequest }>(`/admin/deletion-requests/${id}/reject`, {
+      method: 'POST',
+    });
+  },
   adminForceDelete(id: string) {
     return request<{ deleted: boolean }>(`/admin/members/${id}/force-delete`, { method: 'POST' });
   },

@@ -695,6 +695,86 @@ routerAdd('POST', '/api/deletion-requests/{id}/withdraw', (e) => {
   return e.json(200, { ok: true, data: { request: h.deletionRequestPublic(request) } });
 }, $apis.requireAuth());
 
+
+// ---------------------------------------------------------------------------
+// Admin: reject a pending / grace deletion request
+// ---------------------------------------------------------------------------
+
+routerAdd('POST', '/api/admin/deletion-requests/{id}/reject', (e) => {
+    const h = require(__hooks + '/lib.js');
+  if (!h.isAdminAuth(e.auth)) return h.jsonError(e, 403, 'FORBIDDEN', '需要管理员权限');
+  const id = e.request.pathValue('id');
+  let request;
+  try {
+    request = $app.findRecordById('deletion_requests', id);
+  } catch (err) {
+    return h.jsonError(e, 404, 'NOT_FOUND', '申请不存在');
+  }
+  const status = request.getString('status');
+  if (status !== 'pending' && status !== 'grace') {
+    return h.jsonError(e, 409, 'REQUEST_DONE', '这条申请已结束');
+  }
+
+  let target;
+  try {
+    target = $app.findRecordById('members', request.getString('target'));
+  } catch (err) {
+    return h.jsonError(e, 404, 'NOT_FOUND', '目标节点不存在');
+  }
+  if (target.getString('state') === 'deleted') {
+    return h.jsonError(e, 409, 'TARGET_STATE', '目标节点已经删除');
+  }
+
+  const body = e.requestInfo().body || {};
+  const note = String(body.note || '').trim();
+  const beforeStatus = status;
+  const beforeState = target.getString('state') || 'normal';
+
+  request.set('status', 'rejected');
+  request.set('resolved_at', h.nowIso());
+  request.set('resolved_by', 'admin:' + e.auth.id);
+  if (note) request.set('resolution_note', note);
+  $app.save(request);
+
+  target.set('state', 'normal');
+  $app.save(target);
+
+  const targetNickname = target.getString('nickname');
+  let requesterNickname = '';
+  try {
+    requesterNickname = $app.findRecordById('members', request.getString('requester')).getString('nickname');
+  } catch (err) {
+    requesterNickname = '';
+  }
+
+  h.createNotification(
+    'member',
+    request.getString('requester'),
+    'deletion.admin_reject',
+    '管理员拒绝了删除申请',
+    '管理员拒绝了针对 ' + targetNickname + ' 的删除申请，节点已恢复正常。',
+    { request: id, target: target.id },
+  );
+  h.createNotification(
+    'member',
+    target.id,
+    'deletion.admin_reject',
+    '删除申请已被管理员拒绝',
+    (requesterNickname || '对方') + ' 对你的删除申请已被管理员拒绝，你的节点恢复正常。',
+    { request: id, requester: request.getString('requester') },
+  );
+  h.writeAudit(
+    'admin',
+    e.auth.id,
+    'deletion.admin_reject',
+    'deletion_request',
+    id,
+    { status: beforeStatus, state: beforeState },
+    { status: 'rejected', state: 'normal', target: target.id, note: note },
+  );
+  return e.json(200, { ok: true, data: { request: h.deletionRequestPublic(request) } });
+}, $apis.requireAuth());
+
 // ---------------------------------------------------------------------------
 // Admin: force delete / list requests / manual sweep
 // ---------------------------------------------------------------------------
