@@ -1,0 +1,307 @@
+#!/usr/bin/env python3
+"""partnerctl - 安利市场网络图运维小工具
+
+命令:
+  partnerctl counts
+  partnerctl admin create --username <name> [--email <email>] [--password-stdin]
+  partnerctl admin reset-password --username <name> [--password-stdin]
+  partnerctl reset --confirm RESET-ALL
+
+环境变量:
+  APP_DIR  应用目录，默认 /opt/partner-tree
+  DATA_DIR PocketBase pb_data 目录，默认 $APP_DIR/pb_data
+  PB_URL   PocketBase 地址，默认 http://127.0.0.1:8090
+  PB_ADMIN_EMAIL / PB_ADMIN_PASSWORD  超级管理员凭据（admin 命令用）
+"""
+
+from __future__ import annotations
+
+import argparse
+import getpass
+import json
+import os
+import secrets
+import shutil
+import sqlite3
+import sys
+import tarfile
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+APP_DIR = Path(os.environ.get("APP_DIR", "/opt/partner-tree"))
+DATA_DIR = Path(os.environ.get("DATA_DIR", str(APP_DIR / "pb_data")))
+PB_URL = os.environ.get("PB_URL", "http://127.0.0.1:8090").rstrip("/")
+
+RANKS = [
+    ("直销员", "#2DD4BF"),
+    ("经销商", "#FB923C"),
+    ("菁英创客", "#A3E635"),
+    ("营销助理", "#34D399"),
+    ("营销主任", "#22D3EE"),
+    ("高级营销主任", "#38BDF8"),
+    ("创办人高级营销主任", "#60A5FA"),
+    ("助理营销经理", "#818CF8"),
+    ("创办人助理营销经理", "#A78BFA"),
+    ("营销经理", "#C084FC"),
+    ("创办人营销经理", "#E879F9"),
+    ("高级营销经理", "#F472B6"),
+    ("创办人高级营销经理", "#FB7185"),
+    ("营销总监", "#F87171"),
+    ("创办人营销总监", "#F59E0B"),
+    ("高级营销总监", "#FBBF24"),
+    ("创办人高级营销总监", "#EAB308"),
+    ("资深营销总监", "#D97706"),
+    ("创办人资深营销总监", "#B45309"),
+    ("全球政策咨询委员", "#E11D48"),
+    ("全球政策创办人咨询委员", "#BE123C"),
+    ("全球政策资深咨询委员", "#A21CAF"),
+    ("全球政策创办人资深咨询委员", "#701A75"),
+]
+
+BUSINESS_TABLES = [
+    "members",
+    "ranks",
+    "invite_links",
+    "deletion_requests",
+    "notifications",
+    "audit_logs",
+    "role_permissions",
+    "settings",
+]
+
+
+def db_path() -> Path:
+    path = DATA_DIR / "data.db"
+    if not path.exists():
+        fail(f"找不到数据库：{path}")
+    return path
+
+
+def fail(message: str) -> "NoReturn":  # type: ignore[name-defined]
+    print(f"partnerctl: {message}", file=sys.stderr)
+    raise SystemExit(1)
+
+
+def pb_request(method: str, path: str, payload: dict | None = None, token: str | None = None) -> dict:
+    data = json.dumps(payload).encode("utf-8") if payload is not None else None
+    headers = {"Content-Type": "application/json"}
+    if token:
+        headers["Authorization"] = token
+    req = urllib.request.Request(f"{PB_URL}{path}", data=data, method=method, headers=headers)
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            return json.loads(resp.read().decode("utf-8") or "{}")
+    except urllib.error.HTTPError as err:
+        detail = err.read().decode("utf-8", "replace")
+        fail(f"接口 {method} {path} 失败 ({err.code})：{detail[:300]}")
+    except urllib.error.URLError as err:
+        fail(f"连接 PocketBase 失败（{PB_URL}）：{err.reason}")
+
+
+def superuser_token() -> str:
+    email = os.environ.get("PB_ADMIN_EMAIL", "")
+    password = os.environ.get("PB_ADMIN_PASSWORD", "")
+    if not email or not password:
+        fail("需要设置 PB_ADMIN_EMAIL 和 PB_ADMIN_PASSWORD（超级管理员）")
+    result = pb_request(
+        "POST",
+        "/api/collections/_superusers/auth-with-password",
+        {"identity": email, "password": password},
+    )
+    return result["token"]
+
+
+def read_password(stdin_flag: bool) -> str:
+    if stdin_flag:
+        value = sys.stdin.readline().rstrip("\n")
+    else:
+        value = getpass.getpass("密码: ")
+        confirm = getpass.getpass("再输一遍: ")
+        if value != confirm:
+            fail("两次输入不一致")
+    if len(value) < 8 or not any(c.isalpha() for c in value) or not any(c.isdigit() for c in value):
+        fail("密码至少 8 位，需包含字母和数字")
+    return value
+
+
+def cmd_counts(_args: argparse.Namespace) -> None:
+    conn = sqlite3.connect(f"file:{db_path()}?mode=ro", uri=True)
+    try:
+        print(f"data: {db_path()}")
+        for table in ["admins", "_superusers", *BUSINESS_TABLES]:
+            try:
+                count = conn.execute(f'SELECT COUNT(*) FROM "{table}"').fetchone()[0]
+            except sqlite3.OperationalError:
+                print(f"  {table:<18} -")
+                continue
+            print(f"  {table:<18} {count}")
+    finally:
+        conn.close()
+
+
+def cmd_admin_create(args: argparse.Namespace) -> None:
+    token = superuser_token()
+    username = args.username.strip()
+    email = (args.email or f"{username}@admin.local").strip()
+    password = read_password(args.password_stdin)
+
+    existing = pb_request(
+        "GET",
+        "/api/collections/admins/records?perPage=1&filter="
+        + urllib.parse.quote(f'username = "{username}"'),
+        token=token,
+    )
+    if existing.get("totalItems", 0) > 0:
+        fail(f"管理员 {username} 已存在")
+
+    result = pb_request(
+        "POST",
+        "/api/collections/admins/records",
+        {
+            "username": username,
+            "email": email,
+            "password": password,
+            "passwordConfirm": password,
+            "role": "superadmin",
+            "token_version": 1,
+            "verified": True,
+        },
+        token=token,
+    )
+    print(f"已创建管理员 {username}（{result.get('id', '')}），登录：{PB_URL}/admin")
+
+
+def cmd_admin_reset_password(args: argparse.Namespace) -> None:
+    token = superuser_token()
+    username = args.username.strip()
+    password = read_password(args.password_stdin)
+
+    found = pb_request(
+        "GET",
+        "/api/collections/admins/records?perPage=1&filter="
+        + urllib.parse.quote(f'username = "{username}"'),
+        token=token,
+    )
+    items = found.get("items", [])
+    if not items:
+        fail(f"找不到管理员 {username}")
+    record = items[0]
+    pb_request(
+        "PATCH",
+        f"/api/collections/admins/records/{record['id']}",
+        {
+            "password": password,
+            "passwordConfirm": password,
+            "token_version": int(record.get("token_version") or 0) + 1,
+        },
+        token=token,
+    )
+    print(f"已重置管理员 {username} 的密码")
+
+
+def backup_before_reset() -> Path | None:
+    backup_dir = APP_DIR / "backups"
+    backup_dir.mkdir(parents=True, exist_ok=True)
+    archive = backup_dir / time.strftime("pre-reset-%Y%m%d-%H%M%S.tar.gz")
+    with tarfile.open(archive, "w:gz") as tar:
+        tar.add(DATA_DIR, arcname="pb_data")
+    os.chmod(archive, 0o600)
+    return archive
+
+
+def cmd_reset(args: argparse.Namespace) -> None:
+    if args.confirm != "RESET-ALL":
+        fail("必须输入 --confirm RESET-ALL 才会清空业务数据")
+    path = db_path()
+    conn = sqlite3.connect(path)
+    try:
+        before = {
+            table: conn.execute(f'SELECT COUNT(*) FROM "{table}"').fetchone()[0]
+            for table in BUSINESS_TABLES
+            if conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)
+            ).fetchone()
+        }
+        print("将清空以下业务数据（管理员保留）：")
+        for table, count in before.items():
+            print(f"  {table:<18} {count}")
+        print("说明：清空后需要管理员重新登录并创建根节点；已注册会员/职级/链接/审计都会消失。")
+        archive = backup_before_reset()
+        print(f"已备份：{archive}")
+
+        conn.execute("PRAGMA foreign_keys = OFF")
+        for table in BUSINESS_TABLES:
+            if conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)
+            ).fetchone():
+                conn.execute(f'DELETE FROM "{table}"')
+        conn.execute("PRAGMA foreign_keys = ON")
+
+        now = time.strftime("%Y-%m-%d %H:%M:%S.000Z", time.gmtime())
+        default_rank_id = ""
+        for index, (name, color) in enumerate(RANKS):
+            rank_id = f"rank{index:011d}"[:15]
+            conn.execute(
+                "INSERT INTO ranks (id, name, color, sort_order) VALUES (?, ?, ?, ?)",
+                (rank_id, name, color, index),
+            )
+            if index == 0:
+                default_rank_id = rank_id
+        conn.execute(
+            "INSERT INTO settings (id, key, value) VALUES (?, ?, ?)",
+            (f"stg{1:012d}"[:15], "default_rank_id", default_rank_id),
+        )
+        conn.execute(
+            "INSERT INTO settings (id, key, value) VALUES (?, ?, ?)",
+            (f"stg{2:012d}"[:15], "root_member_id", ""),
+        )
+        conn.execute(
+            "INSERT INTO settings (id, key, value) VALUES (?, ?, ?)",
+            (f"stg{3:012d}"[:15], "schema_version", "1"),
+        )
+        conn.commit()
+        print("已清空业务数据并重建 23 个职级与默认设置。")
+        print("下一步：登录 /admin，创建根节点。")
+    finally:
+        conn.close()
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="partnerctl", description="安利市场网络图运维工具")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p_counts = sub.add_parser("counts", help="打印各表数量")
+    p_counts.set_defaults(func=cmd_counts)
+
+    p_admin = sub.add_parser("admin", help="管理员账号")
+    admin_sub = p_admin.add_subparsers(dest="admin_command", required=True)
+
+    p_create = admin_sub.add_parser("create", help="创建管理员")
+    p_create.add_argument("--username", required=True)
+    p_create.add_argument("--email")
+    p_create.add_argument("--password-stdin", action="store_true")
+    p_create.set_defaults(func=cmd_admin_create)
+
+    p_reset_pw = admin_sub.add_parser("reset-password", help="重置管理员密码")
+    p_reset_pw.add_argument("--username", required=True)
+    p_reset_pw.add_argument("--password-stdin", action="store_true")
+    p_reset_pw.set_defaults(func=cmd_admin_reset_password)
+
+    p_reset = sub.add_parser("reset", help="清空业务数据（危险）")
+    p_reset.add_argument("--confirm", required=True)
+    p_reset.set_defaults(func=cmd_reset)
+
+    return parser
+
+
+def main() -> None:
+    parser = build_parser()
+    args = parser.parse_args()
+    args.func(args)
+
+
+if __name__ == "__main__":
+    main()

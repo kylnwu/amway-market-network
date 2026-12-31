@@ -27,6 +27,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Member profile editing for self and admins (nickname, gender, phone, wechat, city, join date, rank, note)
 - Password change for members/admins and admin password reset with temporary password
 - PWA: manifest, app icons, service worker precache, offline page and offline banner
+- Avatar upload for members and admins, avatar display in drawers
+- Deployment assets: systemd unit, Nginx config, backup script, deploy guide
+- `partnerctl` CLI: counts, admin create/reset-password, reset with RESET-ALL confirmation
+- Tree API optimization for 10k nodes (single children map, in-memory ancestor walk, rank cache)
 
 ### Changed
 

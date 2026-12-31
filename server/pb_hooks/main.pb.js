@@ -368,6 +368,7 @@ routerAdd('GET', '/api/nodes/{id}', (e) => {
       id: target.id,
       nickname: target.getString('nickname'),
       avatar: target.getString('avatar'),
+      avatar_url: target.getString('avatar') ? '/api/avatar/' + target.id + '?v=' + encodeURIComponent(target.getString('avatar')) : '',
       joined_at: target.getString('joined_at'),
       rank: rank.id,
       rank_name: rank.name,
@@ -1113,3 +1114,62 @@ routerAdd('GET', '/api/admin/audit', (e) => {
   });
   return e.json(200, { ok: true, data: { logs: logs, limit: limit, offset: offset, has_more: list.length === limit } });
 }, $apis.requireAuth());
+
+// ---------------------------------------------------------------------------
+// Avatars
+// ---------------------------------------------------------------------------
+
+routerAdd('POST', '/api/me/avatar', (e) => {
+    const h = require(__hooks + '/lib.js');
+  if (!h.isMemberAuth(e.auth)) return h.jsonError(e, 401, 'AUTH_INVALID', '请先登录');
+  let record;
+  try {
+    record = $app.findRecordById('members', e.auth.id);
+  } catch (err) {
+    return h.jsonError(e, 404, 'NOT_FOUND', '账号不存在');
+  }
+  if (record.getString('state') !== 'normal') {
+    return h.jsonError(e, 409, 'ACCOUNT_STATE', '当前账号状态不能修改头像');
+  }
+  const error = h.saveAvatar(e, record);
+  if (error) return error;
+  h.writeAudit('member', record.id, 'member.avatar', 'member', record.id, {}, { avatar: 'updated' });
+  return e.json(200, { ok: true, data: { member: h.memberPublic(record) } });
+}, $apis.requireAuth());
+
+routerAdd('POST', '/api/admin/members/{id}/avatar', (e) => {
+    const h = require(__hooks + '/lib.js');
+  if (!h.isAdminAuth(e.auth)) return h.jsonError(e, 403, 'FORBIDDEN', '需要管理员权限');
+  const id = e.request.pathValue('id');
+  let record;
+  try {
+    record = $app.findRecordById('members', id);
+  } catch (err) {
+    return h.jsonError(e, 404, 'NOT_FOUND', '节点不存在');
+  }
+  const error = h.saveAvatar(e, record);
+  if (error) return error;
+  h.writeAudit('admin', e.auth.id, 'member.avatar', 'member', record.id, {}, { avatar: 'updated' });
+  return e.json(200, { ok: true, data: { member: h.memberPublic(record) } });
+}, $apis.requireAuth());
+
+routerAdd('GET', '/api/avatar/{id}', (e) => {
+    const h = require(__hooks + '/lib.js');
+  const id = e.request.pathValue('id');
+  let record;
+  try {
+    record = $app.findRecordById('members', id);
+  } catch (err) {
+    return e.json(404, { ok: false, error: { code: 'NOT_FOUND', message: '没有头像' } });
+  }
+  const file = record.getString('avatar');
+  if (!file) return e.json(404, { ok: false, error: { code: 'NOT_FOUND', message: '没有头像' } });
+  const path = $app.dataDir() + '/storage/' + record.collection().id + '/' + record.id + '/' + file;
+  let bytes;
+  try {
+    bytes = $os.readFile(path);
+  } catch (err) {
+    return e.json(404, { ok: false, error: { code: 'NOT_FOUND', message: '头像文件不存在' } });
+  }
+  e.blob(200, h.avatarMime(file), bytes);
+});

@@ -165,6 +165,31 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   return body.data;
 }
 
+async function upload<T>(path: string, file: File): Promise<T> {
+  const headers = new Headers();
+  const token = getToken();
+  if (token) headers.set('Authorization', token);
+  const body = new FormData();
+  body.append('file', file);
+  const response = await fetch(`${API_BASE}${path}`, { method: 'POST', headers, body });
+  let payload: unknown = null;
+  try {
+    payload = await response.json();
+  } catch {
+    // non-json response
+  }
+  if (!response.ok) {
+    const err = payload as { error?: { code?: string; message?: string }; message?: string } | null;
+    throw new ApiError(
+      response.status,
+      err?.error?.code || 'REQUEST_FAILED',
+      err?.error?.message || err?.message || '上传失败',
+    );
+  }
+  const data = payload as { ok: boolean; data: T };
+  return data.data;
+}
+
 export const api = {
   loginMember(phone: string, password: string) {
     return request<{ token: string; member: Member }>('/auth/member/login', {
@@ -194,6 +219,12 @@ export const api = {
   },
   me() {
     return request<{ member: Member }>('/me');
+  },
+  uploadAvatar(file: File) {
+    return upload<{ member: Member }>('/me/avatar', file);
+  },
+  adminUploadAvatar(id: string, file: File) {
+    return upload<{ member: Member }>(`/admin/members/${id}/avatar`, file);
   },
   changePassword(oldPassword: string, newPassword: string) {
     return request<{ token: string }>('/auth/change-password', {

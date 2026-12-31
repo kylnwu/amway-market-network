@@ -345,3 +345,94 @@
 - 管理端与会员端仍是同一入口，还没拆 `admin.html` 独立 bundle
 - 三端适配、视觉打磨、10k 压测、宝塔部署、备份脚本、`partnerctl` 还没做
 - GitHub remote 仍未配置
+
+
+---
+
+## 2026-12-31 17:35 · 头像上传 + 部署配置 + 移动端微调
+
+### 头像
+
+- 后端：
+  - `POST /api/me/avatar`（multipart `file`）：本人上传头像，`pending`/`grace`/`deleted` 不能改
+  - `POST /api/admin/members/{id}/avatar`：管理员改任意会员头像
+  - 限制 jpg/png/webp、≤2MB；写入 `members.avatar`
+  - `GET /api/avatar/{id}`：公开读取头像文件（`e.blob`），供 `<img>` 直接加载
+  - `GET /api/nodes/{id}` 新增 `avatar_url`
+  - 写审计 `member.avatar`
+- 前端：
+  - 会员抽屉 / 管理员抽屉头部显示头像；没有头像显示昵称首字占位圆
+  - 资料编辑弹窗增加头像预览 +「选择头像」，选完立即上传，预览即时刷新
+  - 新 API：`uploadAvatar`、`adminUploadAvatar`
+- 验证：curl 上传 192 PNG 成功、512 PNG 成功，`/api/avatar/{id}` 返回 image/png；浏览器上传 192 PNG 后 `avatar_url` 立即变化
+- 截图：`docs/assets/member-avatar.png`、`docs/assets/admin-avatar.png`
+
+### 部署配置
+
+- 新增 `deploy/`：
+  - `partner-tree.service`：systemd，`server/bin/pocketbase serve`，带 migrations/hooks 目录
+  - `nginx.conf`：80→443、`/api` 反代、SPA fallback、静态缓存、`sw.js` 不缓存、屏蔽 `/_/`
+  - `backup.sh`：用 Python 内置 sqlite3 `.backup` 在线备份 `data.db`/`auxiliary.db` + `storage`，打包保留 14 天
+  - `README.md`：宝塔建站、证书、初始化超管、备份/恢复、升级步骤
+- `deploy/backup.sh` 实测：对 `/tmp/pb-test` 副本备份成功，包内含 data.db、auxiliary.db、storage
+- 说明：当前管理端和会员端共用 `index.html`，部署时 `/admin` 由 SPA fallback 处理；后续再拆独立 admin 入口
+
+### 移动端
+
+- 390×844 实测：登录页、树、底部抽屉均无横向溢出
+- 手机端小地图改成 112×84，缩放控件略缩小，避免遮住画布
+- 截图：`docs/assets/mobile-tree.png`、`docs/assets/mobile-drawer.png`
+
+### 下一步
+
+- 10k 节点压测（前端布局 + 渲染）
+- admin.html 独立入口（按规格可选）
+- 真实服务器上线验证
+
+
+---
+
+## 2026-12-31 17:55 · partnerctl、压测与平板复验
+
+### partnerctl
+
+- 新增 `bin/partnerctl`（Python 3，无第三方依赖）
+  - `counts`：直接读 SQLite，打印 admins/_superusers/members/ranks/links/requests/notifications/audit/settings 数量
+  - `admin create --username --email [--password-stdin]`：通过 PB API 写入 `admins` 集合（PB 负责密码哈希），同名拒绝
+  - `admin reset-password --username [--password-stdin]`：改密并把 `token_version + 1`
+  - `reset --confirm RESET-ALL`：打印将清空数量 → 备份 `pb_data` 到 `backups/pre-reset-*.tar.gz` → 清空业务表 → 重建 23 个职级和默认 settings；保留管理员；提示重新创建根
+- 实测：
+  - `counts` 正常
+  - `admin create` / `admin reset-password` 对本地 8090 成功，新管理员可用新密码登录
+  - `reset` 对数据副本成功：members/links/requests/notifications/audit 清零，ranks=23，settings=3，admins 保留
+
+### 压测
+
+- 布局单测耗时（vitest）：
+  - 10,000 随机节点：约 70ms
+  - 1,000 层链：约 195ms
+  - 2,000 节点（碰撞检查）：约 25ms
+- 树接口 10,000 节点（临时副本 + 单独 8091 端口）：
+  - 压测数据 10,000 个节点挂在李娜下面，root 视角 10,019 节点
+  - 优化前 `GET /api/me/tree` 约 0.91-0.99s，响应 2.14MB
+  - 优化后约 0.38-0.40s，响应 2.14MB（仍略高于规格 300ms 目标，但显著改善）
+- 优化内容：
+  - `buildTree` 只构建一次 `childrenMap`
+  - `visibleIds` 复用 `live` 和 `childMap`，祖先链改内存遍历，不再每层查库
+  - 职级信息一次性缓存，避免每个节点查一次 `ranks`
+- 说明：0.4s 主要花在 2.1MB JSON 序列化；后续如要 <300ms，可考虑精简节点字段或分批返回
+
+### 平板复验
+
+- 820×1180 视口：
+  - 登录页、树页面无横向溢出
+  - 抽屉仍为右侧面板（340px），不遮住主画布中心
+  - 小地图在右下正常
+- 截图：`docs/assets/tablet-tree.png`
+- 调试用 headless Chrome 已全部关闭并删除临时 profile
+
+### 下一步
+
+- 真实服务器上线验证（宝塔、systemd、证书、备份 cron）
+- 管理端独立入口（按规格可选）
+- 10k 节点浏览器渲染性能复测

@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useState, type ChangeEvent, type FormEvent } from 'react';
 import { ApiError, type ProfilePayload, type Rank } from '../api/client';
 
 const TODAY = new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10);
@@ -9,6 +9,8 @@ interface Props {
   initial: ProfilePayload;
   ranks: Rank[];
   phoneEditable?: boolean;
+  avatarUrl?: string;
+  onAvatarUpload?: (file: File) => Promise<void>;
   onClose: () => void;
   onSave: (payload: ProfilePayload) => Promise<void>;
 }
@@ -19,6 +21,8 @@ export function ProfileModal({
   initial,
   ranks,
   phoneEditable = false,
+  avatarUrl,
+  onAvatarUpload,
   onClose,
   onSave,
 }: Props) {
@@ -32,6 +36,31 @@ export function ProfileModal({
   const [note, setNote] = useState(initial.note || '');
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const [avatarError, setAvatarError] = useState('');
+
+  const pickAvatar = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file || !onAvatarUpload) return;
+    setAvatarError('');
+    if (file.size > 2097152) {
+      setAvatarError('头像不能超过 2MB');
+      return;
+    }
+    if (!/\.(jpe?g|png|webp)$/i.test(file.name) && !/image\/(jpeg|png|webp)/.test(file.type)) {
+      setAvatarError('只支持 jpg、png、webp');
+      return;
+    }
+    setUploading(true);
+    try {
+      await onAvatarUpload(file);
+    } catch (err) {
+      setAvatarError(err instanceof ApiError ? err.message : '上传失败');
+    } finally {
+      setUploading(false);
+    }
+  };
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -83,6 +112,26 @@ export function ProfileModal({
             ×
           </button>
         </div>
+
+        {onAvatarUpload && (
+          <div className="avatar-upload-row">
+            <div className="avatar-preview">
+              {avatarUrl ? (
+                <img src={avatarUrl} alt="头像" />
+              ) : (
+                <span>{Array.from(nickname || '盛').slice(0, 1).join('')}</span>
+              )}
+            </div>
+            <div className="avatar-upload-meta">
+              <label className="btn btn-ghost avatar-upload-btn">
+                {uploading ? '上传中…' : '选择头像'}
+                <input type="file" accept="image/jpeg,image/png,image/webp" onChange={pickAvatar} disabled={uploading} />
+              </label>
+              <small>jpg / png / webp，≤ 2MB</small>
+              {avatarError && <div className="form-error avatar-error">{avatarError}</div>}
+            </div>
+          </div>
+        )}
 
         <div className="profile-grid">
           <label className="field">

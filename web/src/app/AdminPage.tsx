@@ -49,6 +49,7 @@ interface AdminNodeDetail {
   phone: string;
   gender: string;
   avatar: string;
+  avatar_url: string;
   wechat: string;
   city: string;
   joined_at: string;
@@ -568,14 +569,23 @@ function AdminConsole({ onLogout }: { onLogout: () => void }) {
       {selectedId && (
         <aside className="node-drawer admin-drawer" aria-label="节点资料">
           <div className="drawer-head">
-            <div>
-              <div className="drawer-name">{detail?.nickname || '…'}</div>
-              <div className="drawer-rank">
-                <span className="rank-dot" style={{ background: detail?.rank_color || '#64748b' }} />
-                {detail?.rank_name || ''}
-                {detail?.state && detail.state !== 'normal' && (
-                  <span className={`state-tag state-${detail.state}`}>{stateLabel(detail.state)}</span>
+            <div className="drawer-person">
+              <div className="drawer-avatar">
+                {detail?.avatar_url ? (
+                  <img src={detail.avatar_url} alt={detail.nickname} />
+                ) : (
+                  <span>{Array.from(detail?.nickname || '盛').slice(0, 1).join('')}</span>
                 )}
+              </div>
+              <div>
+                <div className="drawer-name">{detail?.nickname || '…'}</div>
+                <div className="drawer-rank">
+                  <span className="rank-dot" style={{ background: detail?.rank_color || '#64748b' }} />
+                  {detail?.rank_name || ''}
+                  {detail?.state && detail.state !== 'normal' && (
+                    <span className={`state-tag state-${detail.state}`}>{stateLabel(detail.state)}</span>
+                  )}
+                </div>
               </div>
             </div>
             <button className="icon-btn" type="button" onClick={() => setSelectedId(null)} aria-label="关闭">
@@ -636,6 +646,12 @@ function AdminConsole({ onLogout }: { onLogout: () => void }) {
           } satisfies ProfilePayload}
           ranks={ranksQuery.data?.ranks || []}
           phoneEditable
+          avatarUrl={detail.avatar_url}
+          onAvatarUpload={async (file) => {
+            await api.adminUploadAvatar(detail.id, file);
+            await detailQuery.refetch();
+            await treeQuery.refetch();
+          }}
           onClose={() => setEditOpen(false)}
           onSave={async (payload) => {
             await api.adminUpdateMember(detail.id, payload);

@@ -98,8 +98,8 @@ function memberPublic(record) {
   };
 }
 
-function memberTreeItem(record, parentId, orderIndex, descendants) {
-  const rank = rankInfo(record.getString('rank'));
+function memberTreeItem(record, parentId, orderIndex, descendants, cachedRank) {
+  const rank = cachedRank || rankInfo(record.getString('rank'));
   return {
     id: record.id,
     parentId: parentId || null,
@@ -133,8 +133,8 @@ function childrenMap(members) {
   return map;
 }
 
-function descendantCountMap(members) {
-  const map = childrenMap(members);
+function descendantCountMap(members, existingMap) {
+  const map = existingMap || childrenMap(members);
   const counts = {};
   const visit = (id) => {
     let total = 0;
@@ -172,8 +172,8 @@ function ancestorsOf(record) {
   return out;
 }
 
-function descendantsOf(record, members) {
-  const map = childrenMap(members);
+function descendantsOf(record, members, existingMap) {
+  const map = existingMap || childrenMap(members);
   const out = [];
   const stack = [record.id];
   while (stack.length) {
@@ -186,18 +186,25 @@ function descendantsOf(record, members) {
   return out;
 }
 
-function visibleIds(viewer) {
-  const live = allLiveMembers();
+function visibleIds(viewer, existingMembers, existingMap) {
+  const live = existingMembers || allLiveMembers();
   const byId = {};
   live.forEach((m) => {
     byId[m.id] = m;
   });
   if (!byId[viewer.id]) return {};
   const set = {};
-  ancestorsOf(viewer).forEach((id) => {
-    if (byId[id]) set[id] = true;
-  });
-  descendantsOf(viewer, live).forEach((id) => {
+  // Walk ancestors in memory instead of one DB lookup per level.
+  let cursor = byId[viewer.id];
+  let guard = 0;
+  while (cursor && guard < 2000) {
+    set[cursor.id] = true;
+    const parentId = cursor.getString('parent');
+    if (!parentId || !byId[parentId]) break;
+    cursor = byId[parentId];
+    guard += 1;
+  }
+  descendantsOf(viewer, live, existingMap || childrenMap(live)).forEach((id) => {
     if (byId[id]) set[id] = true;
   });
   return set;
@@ -205,14 +212,19 @@ function visibleIds(viewer) {
 
 function buildTree(viewer, asAdmin) {
   const live = allLiveMembers();
-  const counts = descendantCountMap(live);
+  const childMap = childrenMap(live);
+  const counts = descendantCountMap(live, childMap);
+  const ranks = {};
+  $app.findAllRecords('ranks').forEach((r) => {
+    ranks[r.id] = { id: r.id, name: r.getString('name'), color: r.getString('color') };
+  });
   let visible = {};
   if (asAdmin) {
     live.forEach((m) => {
       visible[m.id] = true;
     });
   } else {
-    visible = visibleIds(viewer);
+    visible = visibleIds(viewer, live, childMap);
   }
 
   const nodes = [];
@@ -220,7 +232,7 @@ function buildTree(viewer, asAdmin) {
     if (!visible[m.id]) return;
     const parent = m.getString('parent');
     const parentVisible = parent && visible[parent] ? parent : null;
-    nodes.push(memberTreeItem(m, parentVisible, m.getInt('order_index'), counts[m.id] || 0));
+    nodes.push(memberTreeItem(m, parentVisible, m.getInt('order_index'), counts[m.id] || 0, ranks[m.getString('rank')]));
   });
 
   let rootId = readSetting('root_member_id', '');
@@ -357,6 +369,28 @@ function auditTargetLabel(record) {
     }
   }
   return id;
+}
+
+
+function avatarMime(filename) {
+  const lower = String(filename || '').toLowerCase();
+  if (lower.endsWith('.png')) return 'image/png';
+  if (lower.endsWith('.webp')) return 'image/webp';
+  return 'image/jpeg';
+}
+
+function saveAvatar(e, record) {
+  const pair = e.request.formFile('file');
+  const header = pair && pair[1] ? pair[1] : null;
+  if (!header) return jsonError(e, 400, 'VALIDATION', '请选择头像文件');
+  if (header.size > 2097152) return jsonError(e, 400, 'FILE_TOO_LARGE', '头像不能超过 2MB');
+  const filename = String(header.filename || '');
+  if (!/\.(jpe?g|png|webp)$/i.test(filename)) {
+    return jsonError(e, 400, 'FILE_TYPE', '只支持 jpg、png、webp');
+  }
+  record.set('avatar', $filesystem.fileFromMultipart(header));
+  $app.save(record);
+  return null;
 }
 
 function uniquePhone(phone) {
@@ -764,6 +798,8 @@ module.exports = {
   allLiveMembers,
   buildTree,
   validatePasswordStrength,
+  avatarMime,
+  saveAvatar,
   uniquePhone,
   nextBirthOrder,
   nextOrderIndex,

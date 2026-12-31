@@ -1,0 +1,16 @@
+[Unit]
+Description=Partner Tree (PocketBase)
+After=network.target
+
+[Service]
+Type=simple
+User=www-data
+Group=www-data
+WorkingDirectory=/opt/partner-tree
+ExecStart=/opt/partner-tree/server/bin/pocketbase serve --http=127.0.0.1:8090 --dir=/opt/partner-tree/pb_data --migrationsDir=/opt/partner-tree/server/pb_migrations --hooksDir=/opt/partner-tree/server/pb_hooks
+Restart=always
+RestartSec=3
+Environment=APP_ORIGIN=https://your-domain.com
+
+[Install]
+WantedBy=multi-user.target
