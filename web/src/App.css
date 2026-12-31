@@ -728,3 +728,138 @@
     max-height: 88vh;
   }
 }
+
+/* ---------------------------------------------------------------
+   Collapse controls
+   --------------------------------------------------------------- */
+.member-expand {
+  position: absolute;
+  right: 16px;
+  top: 42px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 1px solid rgba(148, 163, 184, 0.5);
+  background: #0f172a;
+  color: #f8fafc;
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4);
+  z-index: 2;
+}
+
+.member-expand:hover {
+  background: #1e293b;
+}
+
+.member-more {
+  margin-top: 3px;
+  border: 0;
+  background: transparent;
+  color: #93c5fd;
+  font-size: 9px;
+  cursor: pointer;
+  padding: 0;
+  text-shadow: 0 1px 5px rgba(7, 11, 19, 0.95);
+}
+
+.member-more:hover {
+  color: #bfdbfe;
+}
+
+.member-node {
+  position: relative;
+}
+
+/* ---------------------------------------------------------------
+   Ancestor expand
+   --------------------------------------------------------------- */
+.canvas-ancestor {
+  position: absolute;
+  left: 50%;
+  top: 82px;
+  transform: translateX(-50%);
+  z-index: 12;
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  background: rgba(15, 23, 42, 0.72);
+  color: #cbd5e1;
+  border-radius: 999px;
+  padding: 7px 12px;
+  font-size: 10px;
+  cursor: pointer;
+  backdrop-filter: blur(8px);
+}
+
+.canvas-ancestor:hover {
+  background: rgba(30, 41, 59, 0.85);
+}
+
+/* ---------------------------------------------------------------
+   Search
+   --------------------------------------------------------------- */
+.search-panel {
+  width: min(420px, 94vw);
+  max-height: 78vh;
+  overflow: auto;
+  padding: 20px;
+  border-radius: 22px;
+  background: linear-gradient(180deg, #fffdf8, #fffaf2);
+  color: #1c1917;
+  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.55);
+}
+
+.search-input {
+  width: 100%;
+  margin: 16px 0 12px;
+  border: 1px solid #e7ddd0;
+  border-radius: 12px;
+  padding: 11px 12px;
+  font-size: 13px;
+  color: #1c1917;
+  background: #fff;
+  outline: none;
+}
+
+.search-input:focus {
+  border-color: #ff8a4c;
+  box-shadow: 0 0 0 3px rgba(255, 138, 76, 0.16);
+}
+
+.search-results {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.search-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  border: 1px solid #ece4d8;
+  background: #fffdf8;
+  border-radius: 12px;
+  padding: 9px 10px;
+  cursor: pointer;
+  text-align: left;
+}
+
+.search-row:hover {
+  background: #fff7ed;
+}
+
+.search-name {
+  font-size: 13px;
+  font-weight: 700;
+  color: #292524;
+}
+
+.search-rank {
+  margin-left: auto;
+  font-size: 10px;
+  color: #8a8175;
+}

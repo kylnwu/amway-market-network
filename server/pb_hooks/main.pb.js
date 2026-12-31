@@ -413,3 +413,44 @@ routerAdd('GET', '/api/admin/tree', (e) => {
   const tree = h.buildTree(e.auth, true);
   return e.json(200, { ok: true, data: { nodes: tree.nodes, rootId: tree.rootId } });
 }, $apis.requireAuth());
+
+// ---------------------------------------------------------------------------
+// Search: member only sees visible nodes; admin sees all non-deleted
+// ---------------------------------------------------------------------------
+
+routerAdd('GET', '/api/search', (e) => {
+    const h = require(__hooks + '/lib.js');
+  if (!h.isMemberAuth(e.auth) && !h.isAdminAuth(e.auth)) {
+    return h.jsonError(e, 401, 'AUTH_INVALID', '请先登录');
+  }
+  const query = (e.requestInfo().query || {})['q'];
+  const q = String(query || '').trim().toLowerCase();
+  if (!q) return e.json(200, { ok: true, data: { results: [] } });
+
+  const asAdmin = h.isAdminAuth(e.auth);
+  let source = h.allLiveMembers();
+  if (!asAdmin) {
+    const visible = h.visibleIds(e.auth);
+    source = source.filter((m) => Boolean(visible[m.id]));
+  }
+
+  const results = [];
+  source.forEach((m) => {
+    const name = m.getString('name').toLowerCase();
+    const phone = m.getString('phone').toLowerCase();
+    const matched = asAdmin ? name.indexOf(q) >= 0 || phone.indexOf(q) >= 0 : name.indexOf(q) >= 0;
+    if (!matched) return;
+    const rank = h.rankInfo(m.getString('rank'));
+    results.push({
+      id: m.id,
+      name: m.getString('name'),
+      rank_name: rank.name,
+      rank_color: rank.color,
+      state: m.getString('state') || 'normal',
+      is_root: m.getBool('is_root'),
+    });
+  });
+
+  results.sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'));
+  return e.json(200, { ok: true, data: { results: results.slice(0, 50) } });
+}, $apis.requireAuth());

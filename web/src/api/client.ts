@@ -69,6 +69,15 @@ export interface AdminSession {
   role: string;
 }
 
+export interface SearchResult {
+  id: string;
+  name: string;
+  rank_name: string;
+  rank_color: string;
+  state: string;
+  is_root: boolean;
+}
+
 function getToken(): string | null {
   return localStorage.getItem('amway-tree-token');
 }
@@ -152,6 +161,9 @@ export const api = {
   },
   revokeInviteLink(id: string) {
     return request<{ revoked: boolean }>(`/invite-links/${id}`, { method: 'DELETE' });
+  },
+  search(q: string) {
+    return request<{ results: SearchResult[] }>(`/search?q=${encodeURIComponent(q)}`);
   },
   adminRoot(payload: { name: string; phone: string; password: string; gender: string }) {
     return request<{ member: Member }>('/admin/root', {

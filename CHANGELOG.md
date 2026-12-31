@@ -16,6 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - React Flow layout demo (demo data, rank colors, descendant counts, minimap)
 - PocketBase 0.40 schema, JS hooks for login/register/invite/tree
 - React login, invite registration, real tree canvas, node drawer, invite panel
+- Collapse: depth 30/+10, width 10/+1, ancestor 30/+10, localStorage
+- Search API and search panel
 
 ### Changed
 

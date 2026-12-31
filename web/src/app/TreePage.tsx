@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Navigate, useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import {
@@ -8,13 +8,31 @@ import {
   MiniMap,
   ReactFlow,
   type Edge,
+  type ReactFlowInstance,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
-import { api, ApiError, type InviteLink, type Member, type TreeNode } from '../api/client';
+import {
+  api,
+  ApiError,
+  type InviteLink,
+  type Member,
+  type SearchResult,
+  type TreeNode,
+} from '../api/client';
 import { useAuthStore } from './auth';
 import { BranchEdge } from '../features/tree/BranchEdge';
 import { MemberNode, type MemberNodeType } from '../features/tree/MemberNode';
 import { layoutTree } from '../features/tree/layout';
+import {
+  computeCollapse,
+  DEFAULT_DEPTH_BUDGET,
+  DEFAULT_WIDTH,
+  DEPTH_STEP,
+  hiddenAncestorCount,
+  visibleAncestors,
+  WIDTH_STEP,
+  type ExpandState,
+} from '../features/tree/collapse';
 
 const nodeTypes = { member: MemberNode };
 const edgeTypes = { branch: BranchEdge };
@@ -37,6 +55,27 @@ interface NodeDetail {
   note: string;
 }
 
+const EXPAND_KEY = (viewerId: string) => `amway-tree:expand:${viewerId}`;
+
+function defaultExpand(): ExpandState {
+  return { branchBudget: {}, widthCount: {}, ancestorBudget: DEFAULT_DEPTH_BUDGET };
+}
+
+function loadExpand(viewerId: string): ExpandState {
+  try {
+    const raw = localStorage.getItem(EXPAND_KEY(viewerId));
+    if (!raw) return defaultExpand();
+    const parsed = JSON.parse(raw) as Partial<ExpandState>;
+    return {
+      branchBudget: parsed.branchBudget || {},
+      widthCount: parsed.widthCount || {},
+      ancestorBudget: parsed.ancestorBudget ?? DEFAULT_DEPTH_BUDGET,
+    };
+  } catch {
+    return defaultExpand();
+  }
+}
+
 function shortDate(value: string): string {
   if (!value) return '';
   const date = new Date(value.replace(' ', 'T'));
@@ -44,30 +83,21 @@ function shortDate(value: string): string {
   return date.toLocaleDateString('zh-CN');
 }
 
-function treeToFlow(nodes: TreeNode[], viewer: Member) {
-  const byId = new Map(nodes.map((n) => [n.id, n]));
-  const children = new Map<string, TreeNode[]>();
-  for (const n of nodes) {
-    if (!n.parentId) continue;
-    const list = children.get(n.parentId) ?? [];
-    list.push(n);
-    children.set(n.parentId, list);
-  }
+function treeToFlow(
+  nodes: TreeNode[],
+  viewer: Member,
+  expand: ExpandState,
+  onExpandDepth: (branchId: string) => void,
+  onExpandWidth: (nodeId: string) => void,
+) {
+  const collapse = computeCollapse(nodes, viewer.id, expand);
+  const ancestors = visibleAncestors(nodes, viewer.id, expand.ancestorBudget);
+  const visibleIds = new Set<string>([...collapse.visible, ...ancestors.map((n) => n.id)]);
+  const visibleNodes = nodes.filter((n) => visibleIds.has(n.id));
 
-  // The visible tree is already filtered by the server. Build the subtree
-  // rooted at the viewer so the viewer lands at (0, 0), and lay the ancestor
-  // chain straight up above it.
-  const subtreeIds = new Set<string>();
-  const stack = [viewer.id];
-  while (stack.length) {
-    const id = stack.pop() as string;
-    if (subtreeIds.has(id)) continue;
-    subtreeIds.add(id);
-    for (const child of children.get(id) ?? []) stack.push(child.id);
-  }
-
+  // Lay out the viewer's subtree with the viewer as the local root.
   const subtreeNodes = nodes
-    .filter((n) => subtreeIds.has(n.id))
+    .filter((n) => collapse.visible.has(n.id))
     .map((n) =>
       n.id === viewer.id
         ? { ...n, parentId: null, isRoot: true }
@@ -88,16 +118,12 @@ function treeToFlow(nodes: TreeNode[], viewer: Member) {
     positionMap[id] = { x: pos.x * X_GAP, y: pos.y * Y_GAP };
   }
 
-  // Ancestors: viewer's parent at y = -Y_GAP, grandparent at -2*Y_GAP, ...
-  let cursor = viewer.parent;
-  let generation = 1;
-  while (cursor && byId.has(cursor)) {
-    positionMap[cursor] = { x: 0, y: -generation * Y_GAP };
-    cursor = byId.get(cursor)?.parentId || '';
-    generation += 1;
-  }
+  // Ancestors: nearest at -Y_GAP, next at -2*Y_GAP, ...
+  ancestors.forEach((node, index) => {
+    positionMap[node.id] = { x: 0, y: -(index + 1) * Y_GAP };
+  });
 
-  const flowNodes: MemberNodeType[] = nodes.map((n) => ({
+  const flowNodes: MemberNodeType[] = visibleNodes.map((n) => ({
     id: n.id,
     type: 'member',
     position: {
@@ -110,13 +136,20 @@ function treeToFlow(nodes: TreeNode[], viewer: Member) {
       color: n.rankColor,
       descendants: n.descendants,
       isRoot: n.isRoot,
+      hiddenDepth: collapse.descendantCollapsed.has(n.id),
+      hiddenWidth: collapse.widthCollapsed.get(n.id) ?? 0,
+      onExpandDepth: () => {
+        const branchId = collapse.branchOf.get(n.id) ?? n.id;
+        onExpandDepth(branchId);
+      },
+      onExpandWidth: () => onExpandWidth(n.id),
     },
     draggable: false,
     connectable: false,
   }));
 
-  const edges: Edge[] = nodes
-    .filter((n) => n.parentId)
+  const edges: Edge[] = visibleNodes
+    .filter((n) => n.parentId && visibleIds.has(n.parentId))
     .map((n) => ({
       id: `${n.parentId}-${n.id}`,
       source: n.parentId as string,
@@ -134,6 +167,10 @@ export function TreePage() {
   const logout = useAuthStore((s) => s.logout);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [inviteOpen, setInviteOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [expand, setExpand] = useState<ExpandState>(() => defaultExpand());
+  const [expandViewer, setExpandViewer] = useState<string>('');
+  const flowRef = useRef<ReactFlowInstance<MemberNodeType, Edge> | null>(null);
 
   const treeQuery = useQuery({
     queryKey: ['tree'],
@@ -151,10 +188,49 @@ export function TreePage() {
   }, [treeQuery.error, logout, navigate]);
 
   const data = treeQuery.data;
+  const viewer = data?.viewer;
+
+  useEffect(() => {
+    if (!viewer?.id) return;
+    if (expandViewer === viewer.id) return;
+    const loaded = loadExpand(viewer.id);
+    queueMicrotask(() => {
+      setExpand(loaded);
+      setExpandViewer(viewer.id);
+    });
+  }, [viewer?.id, expandViewer]);
+
+  useEffect(() => {
+    if (!expandViewer) return;
+    localStorage.setItem(EXPAND_KEY(expandViewer), JSON.stringify(expand));
+  }, [expand, expandViewer]);
+
   const { flowNodes, edges } = useMemo(() => {
     if (!data) return { flowNodes: [], edges: [] };
-    return treeToFlow(data.nodes, data.viewer);
-  }, [data]);
+    return treeToFlow(
+      data.nodes,
+      data.viewer,
+      expand,
+      (branchId) => {
+        setExpand((prev) => ({
+          ...prev,
+          branchBudget: {
+            ...prev.branchBudget,
+            [branchId]: (prev.branchBudget[branchId] ?? DEFAULT_DEPTH_BUDGET) + DEPTH_STEP,
+          },
+        }));
+      },
+      (nodeId) => {
+        setExpand((prev) => ({
+          ...prev,
+          widthCount: {
+            ...prev.widthCount,
+            [nodeId]: (prev.widthCount[nodeId] ?? DEFAULT_WIDTH) + WIDTH_STEP,
+          },
+        }));
+      },
+    );
+  }, [data, expand]);
 
   const detailQuery = useQuery({
     queryKey: ['node', selectedId],
@@ -165,12 +241,31 @@ export function TreePage() {
 
   if (!token) return <Navigate to="/login" replace />;
 
-  const viewer = data?.viewer;
   const detail = detailQuery.data as NodeDetail | undefined;
+  const hiddenAncestors = data ? hiddenAncestorCount(data.nodes, data.viewer.id, expand.ancestorBudget) : 0;
 
   const onLogout = () => {
     logout();
     navigate('/login', { replace: true });
+  };
+
+  const pickSearchResult = (result: SearchResult) => {
+    setSelectedId(result.id);
+    setSearchOpen(false);
+    const node = flowNodes.find((n) => n.id === result.id);
+    if (node) {
+      flowRef.current?.setCenter(node.position.x, node.position.y, { zoom: 1.1, duration: 400 });
+    }
+  };
+
+  const goRoot = () => {
+    setExpand((prev) => ({ ...prev, ancestorBudget: 9999 }));
+    window.setTimeout(() => {
+      const rootNode = flowRef.current?.getNodes().find((node) => node.id === data?.rootId);
+      if (rootNode) {
+        flowRef.current?.setCenter(rootNode.position.x, rootNode.position.y, { zoom: 0.65, duration: 400 });
+      }
+    }, 160);
   };
 
   return (
@@ -185,6 +280,9 @@ export function TreePage() {
         </div>
         <div className="app-actions">
           {viewer && <span className="app-user">{viewer.name} · {viewer.rank_name}</span>}
+          <button className="btn btn-ghost" type="button" onClick={() => setSearchOpen(true)}>
+            搜索
+          </button>
           <button className="btn btn-ghost" type="button" onClick={() => setInviteOpen(true)}>
             发注册链接
           </button>
@@ -208,6 +306,9 @@ export function TreePage() {
             nodeTypes={nodeTypes}
             edgeTypes={edgeTypes}
             defaultViewport={{ x: window.innerWidth / 2, y: window.innerHeight / 2, zoom: 0.9 }}
+            onInit={(instance) => {
+              flowRef.current = instance;
+            }}
             minZoom={0.15}
             maxZoom={1.8}
             nodesDraggable={false}
@@ -232,7 +333,12 @@ export function TreePage() {
             <Controls showInteractive={false} />
           </ReactFlow>
         )}
-        {data && <div className="canvas-hint">拖动平移 · 滚轮缩放 · 点节点看资料</div>}
+        {data && hiddenAncestors > 0 && (
+          <button className="canvas-ancestor" type="button" onClick={goRoot}>
+            ↑ 上方还有 {hiddenAncestors} 层 · 回根
+          </button>
+        )}
+        {data && <div className="canvas-hint">拖动平移 · 滚轮缩放 · 点节点看资料 · 展开看更多</div>}
       </main>
 
       {selectedId && (
@@ -272,6 +378,53 @@ export function TreePage() {
       )}
 
       {inviteOpen && <InvitePanel onClose={() => setInviteOpen(false)} />}
+      {searchOpen && <SearchPanel onPick={pickSearchResult} onClose={() => setSearchOpen(false)} />}
+    </div>
+  );
+}
+
+function SearchPanel({ onPick, onClose }: { onPick: (result: SearchResult) => void; onClose: () => void }) {
+  const [query, setQuery] = useState('');
+  const searchQuery = useQuery({
+    queryKey: ['search', query],
+    queryFn: () => api.search(query.trim()),
+    enabled: query.trim().length > 0,
+    retry: false,
+  });
+
+  const results = searchQuery.data?.results || [];
+
+  return (
+    <div className="overlay" onClick={onClose}>
+      <div className="search-panel" onClick={(event) => event.stopPropagation()}>
+        <div className="drawer-head">
+          <div>
+            <div className="drawer-name">搜索</div>
+            <div className="drawer-sub">只能搜到你自己可见的上下级；管理员可搜全树。</div>
+          </div>
+          <button className="icon-btn" type="button" onClick={onClose} aria-label="关闭">×</button>
+        </div>
+        <input
+          className="search-input"
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          placeholder="输入姓名"
+          autoFocus
+        />
+        <div className="search-results">
+          {query.trim() && searchQuery.isLoading && <div className="drawer-sub">搜索中…</div>}
+          {query.trim() && !searchQuery.isLoading && results.length === 0 && (
+            <div className="drawer-sub">没找到。只能搜到你可见的节点。</div>
+          )}
+          {results.map((result) => (
+            <button className="search-row" type="button" key={result.id} onClick={() => onPick(result)}>
+              <span className="rank-dot" style={{ background: result.rank_color }} />
+              <span className="search-name">{result.name}</span>
+              <span className="search-rank">{result.rank_name}</span>
+            </button>
+          ))}
+        </div>
+      </div>
     </div>
   );
 }
