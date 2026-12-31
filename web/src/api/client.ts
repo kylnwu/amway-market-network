@@ -1,0 +1,177 @@
+const API_BASE = (import.meta.env.VITE_API_BASE as string | undefined) || '/api';
+
+export class ApiError extends Error {
+  code: string;
+  status: number;
+
+  constructor(status: number, code: string, message: string) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+    this.code = code;
+  }
+}
+
+export interface Member {
+  id: string;
+  name: string;
+  phone: string;
+  gender: string;
+  avatar: string;
+  wechat: string;
+  city: string;
+  joined_at: string;
+  rank: string;
+  rank_name: string;
+  rank_color: string;
+  sponsor: string;
+  parent: string;
+  birth_order: number;
+  order_index: number;
+  state: string;
+  is_root: boolean;
+  must_change_password: boolean;
+  note?: string;
+}
+
+export interface TreeNode {
+  id: string;
+  parentId: string | null;
+  orderIndex: number;
+  isRoot: boolean;
+  name: string;
+  rank: string;
+  rankName: string;
+  rankColor: string;
+  state: string;
+  descendants: number;
+}
+
+export interface TreeData {
+  viewer: Member;
+  nodes: TreeNode[];
+  rootId: string;
+}
+
+export interface InviteLink {
+  id: string;
+  token: string;
+  expires_at: string;
+  revoked_at?: string;
+  status: string;
+  use_count?: number;
+  last_used_at?: string;
+}
+
+export interface AdminSession {
+  id: string;
+  username: string;
+  role: string;
+}
+
+function getToken(): string | null {
+  return localStorage.getItem('amway-tree-token');
+}
+
+export function setToken(token: string | null): void {
+  if (token) localStorage.setItem('amway-tree-token', token);
+  else localStorage.removeItem('amway-tree-token');
+}
+
+async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
+  const headers = new Headers(options.headers);
+  headers.set('Content-Type', 'application/json');
+  const token = getToken();
+  if (token) headers.set('Authorization', token);
+
+  const response = await fetch(`${API_BASE}${path}`, { ...options, headers });
+  let payload: unknown = null;
+  try {
+    payload = await response.json();
+  } catch {
+    // non-json response
+  }
+
+  if (!response.ok) {
+    const err = payload as { error?: { code?: string; message?: string }; message?: string } | null;
+    throw new ApiError(
+      response.status,
+      err?.error?.code || 'REQUEST_FAILED',
+      err?.error?.message || err?.message || '请求失败',
+    );
+  }
+
+  const body = payload as { ok: boolean; data: T; error?: { code: string; message: string } };
+  if (body && body.ok === false) {
+    throw new ApiError(response.status, body.error?.code || 'REQUEST_FAILED', body.error?.message || '请求失败');
+  }
+  return body.data;
+}
+
+export const api = {
+  loginMember(phone: string, password: string) {
+    return request<{ token: string; member: Member }>('/auth/member/login', {
+      method: 'POST',
+      body: JSON.stringify({ phone, password }),
+    });
+  },
+  loginAdmin(username: string, password: string) {
+    return request<{ token: string; admin: AdminSession }>('/auth/admin/login', {
+      method: 'POST',
+      body: JSON.stringify({ username, password }),
+    });
+  },
+  register(payload: {
+    token: string;
+    name: string;
+    phone: string;
+    password: string;
+    gender: string;
+    wechat?: string;
+    city?: string;
+  }) {
+    return request<{ token: string; member: Member }>('/register', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+  me() {
+    return request<{ member: Member }>('/me');
+  },
+  tree() {
+    return request<TreeData>('/me/tree');
+  },
+  node(id: string) {
+    return request<Record<string, unknown>>(`/nodes/${id}`);
+  },
+  inviteLinks() {
+    return request<{ links: InviteLink[]; active: number }>('/invite-links');
+  },
+  createInviteLink() {
+    return request<{ link: InviteLink }>('/invite-links', { method: 'POST' });
+  },
+  revokeInviteLink(id: string) {
+    return request<{ revoked: boolean }>(`/invite-links/${id}`, { method: 'DELETE' });
+  },
+  adminRoot(payload: { name: string; phone: string; password: string; gender: string }) {
+    return request<{ member: Member }>('/admin/root', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+  adminTree() {
+    return request<{ nodes: TreeNode[]; rootId: string }>('/admin/tree');
+  },
+  adminCreateNode(payload: {
+    parent_id: string;
+    name: string;
+    phone: string;
+    password: string;
+    gender: string;
+  }) {
+    return request<{ member: Member }>('/admin/nodes', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+};

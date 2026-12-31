@@ -196,7 +196,7 @@ routerAdd('GET', '/api/me/tree', (e) => {
 routerAdd('GET', '/api/invite-links', (e) => {
     const h = require(__hooks + '/lib.js');
   if (!h.isMemberAuth(e.auth)) return h.jsonError(e, 401, 'AUTH_INVALID', '请先登录');
-  const links = $app.findRecordsByFilter('invite_links', 'creator = {:creator}', '-created', 100, 0, {
+  const links = $app.findRecordsByFilter('invite_links', 'creator = {:creator}', '-expires_at', 100, 0, {
     creator: e.auth.id,
   });
   const out = links.map((link) => ({

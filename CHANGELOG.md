@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Product specification v0.4 (docs/01–04)
 - Tree block layout engine (TypeScript) with collision, axis wall, and shift tests
 - React Flow layout demo (demo data, rank colors, descendant counts, minimap)
+- PocketBase 0.40 schema, JS hooks for login/register/invite/tree
+- React login, invite registration, real tree canvas, node drawer, invite panel
 
 ### Changed
 

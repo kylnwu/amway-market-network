@@ -31,11 +31,12 @@
 
 - 规格 v0.4 已确认（2026-12-31），不再改需求
 - 仓库已按 GitHub 标准初始化
-- 布局算法核心已实现（TypeScript + Vitest；含 2,000 节点随机树测试）
-- React Flow 画布原型可跑（demo 数据）
-- 后端、删除状态机、管理端待开发
+- 布局算法核心已实现（TypeScript + Vitest；含 10,000 节点 / 1,000 层测试）
+- PocketBase 后端：迁移、注册、登录、邀请链接、可见性、管理员建根/建节点
+- 前端已接真实 API：登录、邀请注册、树、节点抽屉、发注册链接
+- 删除状态机、管理端全树/成员/职级/审计、PWA 待开发
 
-![布局原型（demo 数据）](docs/assets/prototype-desktop.png)
+![真实 API 画布](docs/assets/tree-real.png)
 
 看板：[ROADMAP.md](ROADMAP.md)
 
