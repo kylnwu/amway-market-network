@@ -744,3 +744,312 @@ routerAdd('GET', '/api/admin/members', (e) => {
   const all = $app.findAllRecords('members');
   return e.json(200, { ok: true, data: { members: all.map((m) => h.memberPublic(m)) } });
 }, $apis.requireAuth());
+
+// ---------------------------------------------------------------------------
+// Member profile editing (self)
+// ---------------------------------------------------------------------------
+
+routerAdd('PATCH', '/api/me', (e) => {
+    const h = require(__hooks + '/lib.js');
+  if (!h.isMemberAuth(e.auth)) return h.jsonError(e, 401, 'AUTH_INVALID', '请先登录');
+  let record;
+  try {
+    record = $app.findRecordById('members', e.auth.id);
+  } catch (err) {
+    return h.jsonError(e, 404, 'NOT_FOUND', '账号不存在');
+  }
+  if (record.getString('state') !== 'normal') {
+    return h.jsonError(e, 409, 'ACCOUNT_STATE', '当前账号状态不能修改资料');
+  }
+
+  const body = e.requestInfo().body || {};
+  const has = (key) => body[key] !== undefined && body[key] !== null;
+  const before = h.memberAudit(record);
+
+  let nickname = record.getString('nickname');
+  if (has('nickname')) nickname = String(body.nickname || '').trim();
+  if (!nickname) return h.jsonError(e, 400, 'VALIDATION', '请填写昵称');
+  if (Array.from(nickname).length > 40) return h.jsonError(e, 400, 'VALIDATION', '昵称最多 40 个字符');
+
+  let gender = record.getString('gender');
+  if (has('gender')) gender = String(body.gender || '');
+  if (gender !== 'male' && gender !== 'female') return h.jsonError(e, 400, 'VALIDATION', '请选择性别');
+
+  let joined = record.getString('joined_at');
+  if (has('joined_at')) joined = String(body.joined_at || '').trim();
+  if (!joined) return h.jsonError(e, 400, 'VALIDATION', '请选择加入日期');
+  if (joined.slice(0, 10) > h.todayAsia()) return h.jsonError(e, 400, 'VALIDATION', '加入日期不能晚于今天');
+
+  let rankId = record.getString('rank');
+  if (has('rank')) rankId = String(body.rank || '').trim();
+  if (!h.validRankId(rankId)) return h.jsonError(e, 400, 'VALIDATION', '请选择职级');
+
+  record.set('nickname', nickname);
+  record.set('gender', gender);
+  if (has('wechat')) record.set('wechat', String(body.wechat || '').trim());
+  if (has('city')) record.set('city', String(body.city || '').trim());
+  record.set('joined_at', joined);
+  record.set('rank', rankId);
+  if (has('note')) record.set('note', String(body.note || '').trim());
+  $app.save(record);
+
+  const after = h.memberAudit(record);
+  h.writeAudit('member', record.id, 'member.update', 'member', record.id, before, after);
+  if (before.rank !== after.rank) {
+    h.writeAudit('member', record.id, 'member.rank_change', 'member', record.id, { rank: before.rank, rank_name: before.rank_name }, { rank: after.rank, rank_name: after.rank_name });
+  }
+  return e.json(200, { ok: true, data: { member: h.memberPublic(record) } });
+}, $apis.requireAuth());
+
+// ---------------------------------------------------------------------------
+// Admin: edit any member profile (including phone)
+// ---------------------------------------------------------------------------
+
+routerAdd('PATCH', '/api/admin/members/{id}', (e) => {
+    const h = require(__hooks + '/lib.js');
+  if (!h.isAdminAuth(e.auth)) return h.jsonError(e, 403, 'FORBIDDEN', '需要管理员权限');
+  const id = e.request.pathValue('id');
+  let record;
+  try {
+    record = $app.findRecordById('members', id);
+  } catch (err) {
+    return h.jsonError(e, 404, 'NOT_FOUND', '节点不存在');
+  }
+
+  const body = e.requestInfo().body || {};
+  const has = (key) => body[key] !== undefined && body[key] !== null;
+  const before = h.memberAudit(record);
+
+  let nickname = record.getString('nickname');
+  if (has('nickname')) nickname = String(body.nickname || '').trim();
+  if (!nickname) return h.jsonError(e, 400, 'VALIDATION', '请填写昵称');
+  if (Array.from(nickname).length > 40) return h.jsonError(e, 400, 'VALIDATION', '昵称最多 40 个字符');
+
+  let gender = record.getString('gender');
+  if (has('gender')) gender = String(body.gender || '');
+  if (gender !== 'male' && gender !== 'female') return h.jsonError(e, 400, 'VALIDATION', '请选择性别');
+
+  let joined = record.getString('joined_at');
+  if (has('joined_at')) joined = String(body.joined_at || '').trim();
+  if (!joined) return h.jsonError(e, 400, 'VALIDATION', '请选择加入日期');
+  if (joined.slice(0, 10) > h.todayAsia()) return h.jsonError(e, 400, 'VALIDATION', '加入日期不能晚于今天');
+
+  let rankId = record.getString('rank');
+  if (has('rank')) rankId = String(body.rank || '').trim();
+  if (!h.validRankId(rankId)) return h.jsonError(e, 400, 'VALIDATION', '请选择职级');
+
+  let phone = record.getString('phone');
+  if (has('phone')) phone = String(body.phone || '').trim();
+  if (!/^[0-9+\- ]{6,20}$/.test(phone)) return h.jsonError(e, 400, 'VALIDATION', '手机号格式不正确');
+  if (phone !== record.getString('phone') && h.phoneTakenByOther(phone, record.id)) {
+    return h.jsonError(e, 409, 'PHONE_TAKEN', '手机号已占用');
+  }
+
+  record.set('nickname', nickname);
+  record.set('gender', gender);
+  if (has('wechat')) record.set('wechat', String(body.wechat || '').trim());
+  if (has('city')) record.set('city', String(body.city || '').trim());
+  record.set('joined_at', joined);
+  record.set('rank', rankId);
+  if (has('note')) record.set('note', String(body.note || '').trim());
+  if (phone !== record.getString('phone')) {
+    record.set('phone', phone);
+    record.set('email', phone + '@member.local');
+    record.set('token_version', record.getInt('token_version') + 1);
+  }
+  $app.save(record);
+
+  const after = h.memberAudit(record);
+  h.writeAudit('admin', e.auth.id, 'member.update', 'member', record.id, before, after);
+  if (before.rank !== after.rank) {
+    h.writeAudit('admin', e.auth.id, 'member.rank_change', 'member', record.id, { rank: before.rank, rank_name: before.rank_name }, { rank: after.rank, rank_name: after.rank_name });
+  }
+  if (before.phone !== after.phone) {
+    h.writeAudit('admin', e.auth.id, 'member.phone_change', 'member', record.id, { phone: before.phone }, { phone: after.phone });
+  }
+  return e.json(200, { ok: true, data: { member: h.memberPublic(record) } });
+}, $apis.requireAuth());
+
+// ---------------------------------------------------------------------------
+// Ranks for signed-in members and admins
+// ---------------------------------------------------------------------------
+
+routerAdd('GET', '/api/ranks', (e) => {
+    const h = require(__hooks + '/lib.js');
+  if (!h.isMemberAuth(e.auth) && !h.isAdminAuth(e.auth)) return h.jsonError(e, 401, 'AUTH_INVALID', '请先登录');
+  const list = h.adminRankList();
+  return e.json(200, {
+    ok: true,
+    data: {
+      ranks: list.map((r) => ({ id: r.id, name: r.getString('name'), color: r.getString('color'), sort_order: r.getInt('sort_order') })),
+    },
+  });
+}, $apis.requireAuth());
+
+// ---------------------------------------------------------------------------
+// Admin: ranks
+// ---------------------------------------------------------------------------
+
+routerAdd('GET', '/api/admin/ranks', (e) => {
+    const h = require(__hooks + '/lib.js');
+  if (!h.isAdminAuth(e.auth)) return h.jsonError(e, 403, 'FORBIDDEN', '需要管理员权限');
+  const list = h.adminRankList();
+  const ranks = list.map((r) => ({
+    id: r.id,
+    name: r.getString('name'),
+    color: r.getString('color'),
+    sort_order: r.getInt('sort_order'),
+    member_count: h.rankMemberCount(r.id),
+  }));
+  return e.json(200, { ok: true, data: { ranks: ranks, default_rank_id: h.defaultRankId() } });
+}, $apis.requireAuth());
+
+routerAdd('POST', '/api/admin/ranks', (e) => {
+    const h = require(__hooks + '/lib.js');
+  if (!h.isAdminAuth(e.auth)) return h.jsonError(e, 403, 'FORBIDDEN', '需要管理员权限');
+  const body = e.requestInfo().body || {};
+  const name = String(body.name || '').trim();
+  const color = String(body.color || '').trim().toUpperCase();
+  if (!name) return h.jsonError(e, 400, 'VALIDATION', '请填写职级名称');
+  if (Array.from(name).length > 80) return h.jsonError(e, 400, 'VALIDATION', '职级名称最多 80 个字符');
+  if (!/^#[0-9A-F]{6}$/.test(color)) return h.jsonError(e, 400, 'VALIDATION', '颜色格式应为 #RRGGBB');
+  if (h.rankNameTaken(name, '')) return h.jsonError(e, 409, 'RANK_NAME_TAKEN', '职级名称已存在');
+  if (h.rankColorTaken(color, '')) return h.jsonError(e, 409, 'RANK_COLOR_TAKEN', '职级颜色已存在');
+
+  let sortOrder = Number(body.sort_order);
+  if (!Number.isFinite(sortOrder)) {
+    const list = h.adminRankList();
+    let max = -1;
+    list.forEach((r) => {
+      if (r.getInt('sort_order') > max) max = r.getInt('sort_order');
+    });
+    sortOrder = max + 1;
+  }
+
+  const record = new Record($app.findCollectionByNameOrId('ranks'));
+  record.set('name', name);
+  record.set('color', color);
+  record.set('sort_order', Math.round(sortOrder));
+  $app.save(record);
+  h.writeAudit('admin', e.auth.id, 'rank.create', 'rank', record.id, {}, { name: name, color: color, sort_order: Math.round(sortOrder) });
+  return e.json(200, { ok: true, data: { rank: { id: record.id, name: name, color: color, sort_order: record.getInt('sort_order'), member_count: 0 } } });
+}, $apis.requireAuth());
+
+routerAdd('PATCH', '/api/admin/ranks/{id}', (e) => {
+    const h = require(__hooks + '/lib.js');
+  if (!h.isAdminAuth(e.auth)) return h.jsonError(e, 403, 'FORBIDDEN', '需要管理员权限');
+  const id = e.request.pathValue('id');
+  let record;
+  try {
+    record = $app.findRecordById('ranks', id);
+  } catch (err) {
+    return h.jsonError(e, 404, 'NOT_FOUND', '职级不存在');
+  }
+  const body = e.requestInfo().body || {};
+  const before = { name: record.getString('name'), color: record.getString('color'), sort_order: record.getInt('sort_order') };
+  const name = body.name !== undefined ? String(body.name || '').trim() : before.name;
+  const color = body.color !== undefined ? String(body.color || '').trim().toUpperCase() : before.color;
+  const sortOrder = body.sort_order !== undefined && Number.isFinite(Number(body.sort_order)) ? Math.round(Number(body.sort_order)) : before.sort_order;
+  if (!name) return h.jsonError(e, 400, 'VALIDATION', '请填写职级名称');
+  if (!/^#[0-9A-F]{6}$/.test(color)) return h.jsonError(e, 400, 'VALIDATION', '颜色格式应为 #RRGGBB');
+  if (h.rankNameTaken(name, id)) return h.jsonError(e, 409, 'RANK_NAME_TAKEN', '职级名称已存在');
+  if (h.rankColorTaken(color, id)) return h.jsonError(e, 409, 'RANK_COLOR_TAKEN', '职级颜色已存在');
+  record.set('name', name);
+  record.set('color', color);
+  record.set('sort_order', sortOrder);
+  $app.save(record);
+  h.writeAudit('admin', e.auth.id, 'rank.update', 'rank', record.id, before, { name: name, color: color, sort_order: sortOrder });
+  return e.json(200, { ok: true, data: { rank: { id: record.id, name: name, color: color, sort_order: sortOrder, member_count: h.rankMemberCount(record.id) } } });
+}, $apis.requireAuth());
+
+routerAdd('DELETE', '/api/admin/ranks/{id}', (e) => {
+    const h = require(__hooks + '/lib.js');
+  if (!h.isAdminAuth(e.auth)) return h.jsonError(e, 403, 'FORBIDDEN', '需要管理员权限');
+  const id = e.request.pathValue('id');
+  let record;
+  try {
+    record = $app.findRecordById('ranks', id);
+  } catch (err) {
+    return h.jsonError(e, 404, 'NOT_FOUND', '职级不存在');
+  }
+  const query = e.requestInfo().query || {};
+  const body = e.requestInfo().body || {};
+  const replacementId = String(body.replacement_id || query.replacement_id || '').trim();
+
+  const allRanks = $app.findAllRecords('ranks');
+  if (allRanks.length <= 1) return h.jsonError(e, 409, 'RANK_LAST', '至少要保留一个职级');
+  if (!replacementId) return h.jsonError(e, 400, 'REPLACEMENT_REQUIRED', '删除职级需要选择替代职级');
+  if (replacementId === id) return h.jsonError(e, 400, 'VALIDATION', '替代职级不能是自身');
+  let replacement;
+  try {
+    replacement = $app.findRecordById('ranks', replacementId);
+  } catch (err) {
+    return h.jsonError(e, 404, 'NOT_FOUND', '替代职级不存在');
+  }
+
+  const all = $app.findAllRecords('members');
+  let affected = 0;
+  all.forEach((m) => {
+    if (m.getString('rank') === id) {
+      m.set('rank', replacementId);
+      $app.save(m);
+      affected += 1;
+    }
+  });
+  if (h.defaultRankId() === id) h.writeSetting('default_rank_id', replacementId);
+  const before = { name: record.getString('name'), color: record.getString('color'), sort_order: record.getInt('sort_order') };
+  $app.delete(record);
+  h.writeAudit('admin', e.auth.id, 'rank.delete', 'rank', id, before, { replacement_id: replacementId, replacement_name: replacement.getString('name'), affected: affected });
+  return e.json(200, { ok: true, data: { deleted: true, affected: affected } });
+}, $apis.requireAuth());
+
+// ---------------------------------------------------------------------------
+// Admin: audit log
+// ---------------------------------------------------------------------------
+
+routerAdd('GET', '/api/admin/audit', (e) => {
+    const h = require(__hooks + '/lib.js');
+  if (!h.isAdminAuth(e.auth)) return h.jsonError(e, 403, 'FORBIDDEN', '需要管理员权限');
+  const query = e.requestInfo().query || {};
+  const limit = Math.min(200, Math.max(1, Number(query.limit) || 50));
+  const offset = Math.max(0, Number(query.offset) || 0);
+  const action = String(query.action || '').trim();
+  let filter = '';
+  const params = {};
+  if (action) {
+    filter = 'action = {:action}';
+    params.action = action;
+  }
+  let list;
+  try {
+    list = $app.findRecordsByFilter('audit_logs', filter, '-created', limit, offset, params);
+  } catch (err) {
+    return h.jsonError(e, 500, 'INTERNAL', String(err));
+  }
+  const logs = list.map((record) => {
+    let before = record.get('before');
+    let after = record.get('after');
+    if (typeof before === 'string') {
+      try { before = JSON.parse(before); } catch (err) { before = {}; }
+    }
+    if (typeof after === 'string') {
+      try { after = JSON.parse(after); } catch (err) { after = {}; }
+    }
+    let targetLabel = h.auditTargetLabel(record);
+    if ((!targetLabel || targetLabel === record.getString('target_id')) && before && before.name) targetLabel = before.name;
+    return {
+      id: record.id,
+      actor_type: record.getString('actor_type'),
+      actor_id: record.getString('actor_id'),
+      actor_label: h.auditActorLabel(record),
+      action: record.getString('action'),
+      target_type: record.getString('target_type'),
+      target_id: record.getString('target_id'),
+      target_label: targetLabel,
+      before: before || {},
+      after: after || {},
+      created: record.getString('created'),
+    };
+  });
+  return e.json(200, { ok: true, data: { logs: logs, limit: limit, offset: offset, has_more: list.length === limit } });
+}, $apis.requireAuth());

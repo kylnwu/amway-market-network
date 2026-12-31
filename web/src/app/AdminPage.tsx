@@ -16,11 +16,15 @@ import {
   setToken,
   type DeletionRequest,
   type Member,
+  type ProfilePayload,
+  type Rank,
   type TreeNode,
+  type AuditLog,
 } from '../api/client';
 import { BranchEdge } from '../features/tree/BranchEdge';
 import { MemberNode, type MemberNodeType } from '../features/tree/MemberNode';
 import { layoutTree } from '../features/tree/layout';
+import { ProfileModal } from './ProfileModal';
 import {
   computeCollapse,
   DEFAULT_DEPTH_BUDGET,
@@ -36,7 +40,7 @@ const X_GAP = 104;
 const Y_GAP = 132;
 const ADMIN_EXPAND_KEY = 'amway-admin:expand';
 
-type Panel = 'members' | 'recycle' | 'requests';
+type Panel = 'members' | 'recycle' | 'requests' | 'ranks' | 'audit';
 
 interface AdminNodeDetail {
   id: string;
@@ -47,6 +51,7 @@ interface AdminNodeDetail {
   wechat: string;
   city: string;
   joined_at: string;
+  rank: string;
   rank_name: string;
   rank_color: string;
   state: string;
@@ -246,6 +251,7 @@ function AdminConsole({ onLogout }: { onLogout: () => void }) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [createParent, setCreateParent] = useState<string | null>(null);
+  const [editOpen, setEditOpen] = useState(false);
   const [expand, setExpand] = useState<ExpandState>(() => loadAdminExpand());
   const flowRef = useRef<ReactFlowInstance<MemberNodeType, Edge> | null>(null);
 
@@ -292,6 +298,13 @@ function AdminConsole({ onLogout }: { onLogout: () => void }) {
     retry: false,
   });
 
+  const ranksQuery = useQuery({
+    queryKey: ['admin-ranks'],
+    queryFn: api.adminRanks,
+    enabled: panel === 'ranks' || editOpen,
+    retry: false,
+  });
+
   const data = treeQuery.data;
   const detail = detailQuery.data as AdminNodeDetail | undefined;
 
@@ -328,6 +341,7 @@ function AdminConsole({ onLogout }: { onLogout: () => void }) {
     if (panel === 'members') await membersQuery.refetch();
     if (panel === 'recycle') await recycleQuery.refetch();
     if (panel === 'requests') await requestsQuery.refetch();
+    if (panel === 'ranks' || editOpen) await ranksQuery.refetch();
   };
 
   const openPanel = (next: Panel) => {
@@ -462,11 +476,11 @@ function AdminConsole({ onLogout }: { onLogout: () => void }) {
             <button type="button" role="menuitem" onClick={() => openPanel('requests')}>
               删除申请
             </button>
-            <button type="button" role="menuitem" disabled>
-              职级管理（下一步）
+            <button type="button" role="menuitem" onClick={() => openPanel('ranks')}>
+              职级管理
             </button>
-            <button type="button" role="menuitem" disabled>
-              审计日志（下一步）
+            <button type="button" role="menuitem" onClick={() => openPanel('audit')}>
+              审计日志
             </button>
             <div className="admin-menu-sep" />
             <button type="button" role="menuitem" onClick={onLogout}>
@@ -505,6 +519,22 @@ function AdminConsole({ onLogout }: { onLogout: () => void }) {
           onSweep={sweep}
         />
       )}
+
+      {panel === 'ranks' && (
+        <RanksPanel
+          ranks={ranksQuery.data?.ranks || []}
+          defaultRankId={ranksQuery.data?.default_rank_id || ''}
+          loading={ranksQuery.isLoading}
+          onClose={() => setPanel(null)}
+          onChanged={async () => {
+            await ranksQuery.refetch();
+            await treeQuery.refetch();
+            if (selectedId) await detailQuery.refetch();
+          }}
+        />
+      )}
+
+      {panel === 'audit' && <AuditPanel onClose={() => setPanel(null)} />}
 
       {selectedId && (
         <aside className="node-drawer admin-drawer" aria-label="节点资料">
@@ -547,11 +577,38 @@ function AdminConsole({ onLogout }: { onLogout: () => void }) {
                 强制删除
               </button>
             )}
-            <button className="btn btn-secondary btn-full" type="button" disabled>
-              编辑资料（下一步）
-            </button>
+            {detail && (
+              <button className="btn btn-secondary btn-full" type="button" onClick={() => setEditOpen(true)}>
+                编辑资料
+              </button>
+            )}
           </div>
         </aside>
+      )}
+
+      {editOpen && detail && (
+        <ProfileModal
+          title="编辑会员资料"
+          subtitle={`${detail.nickname} · ${detail.rank_name}`}
+          initial={{
+            nickname: detail.nickname,
+            gender: detail.gender,
+            phone: detail.phone,
+            wechat: detail.wechat,
+            city: detail.city,
+            joined_at: detail.joined_at,
+            rank: detail.rank,
+            note: detail.note,
+          } satisfies ProfilePayload}
+          ranks={ranksQuery.data?.ranks || []}
+          phoneEditable
+          onClose={() => setEditOpen(false)}
+          onSave={async (payload) => {
+            await api.adminUpdateMember(detail.id, payload);
+            await refresh();
+            setEditOpen(false);
+          }}
+        />
       )}
 
       {createParent && (
@@ -855,5 +912,441 @@ function RootForm({ onCreated }: { onCreated: () => void }) {
         {loading ? '创建中...' : '创建根节点'}
       </button>
     </form>
+  );
+}
+
+
+function RanksPanel({
+  ranks,
+  defaultRankId,
+  loading,
+  onClose,
+  onChanged,
+}: {
+  ranks: Rank[];
+  defaultRankId: string;
+  loading: boolean;
+  onClose: () => void;
+  onChanged: () => Promise<void>;
+}) {
+  const [editing, setEditing] = useState<Rank | null>(null);
+  const [creating, setCreating] = useState(false);
+  const [deleting, setDeleting] = useState<Rank | null>(null);
+
+  return (
+    <aside className="admin-side-panel">
+      <div className="drawer-head">
+        <div>
+          <div className="drawer-name">职级管理</div>
+          <div className="drawer-sub">共 {ranks.length} 个职级 · 颜色不能重复</div>
+        </div>
+        <button className="icon-btn" type="button" onClick={onClose} aria-label="关闭">
+          ×
+        </button>
+      </div>
+      <button
+        className="btn btn-primary admin-add-rank"
+        type="button"
+        onClick={() => setCreating(true)}
+      >
+        新增职级
+      </button>
+      <div className="admin-list">
+        {loading && <div className="drawer-sub">加载中…</div>}
+        {!loading && ranks.length === 0 && <div className="drawer-sub">还没有职级。</div>}
+        {ranks.map((rank) => (
+          <div className="rank-row" key={rank.id}>
+            <span className="rank-row-dot" style={{ background: rank.color }} />
+            <span className="admin-row-main">
+              <b>
+                {rank.name}
+                {rank.id === defaultRankId && <em className="rank-default">默认</em>}
+              </b>
+              <small>
+                {rank.member_count ?? 0} 人 · 排序 {rank.sort_order} · {rank.color}
+              </small>
+            </span>
+            <button className="btn btn-ghost rank-row-action" type="button" onClick={() => setEditing(rank)}>
+              编辑
+            </button>
+            <button
+              className="btn btn-ghost rank-row-action rank-row-action--danger"
+              type="button"
+              disabled={ranks.length <= 1}
+              onClick={() => setDeleting(rank)}
+            >
+              删除
+            </button>
+          </div>
+        ))}
+      </div>
+
+      {(creating || editing) && (
+        <RankModal
+          rank={editing}
+          ranks={ranks}
+          onClose={() => {
+            setCreating(false);
+            setEditing(null);
+          }}
+          onSaved={async () => {
+            setCreating(false);
+            setEditing(null);
+            await onChanged();
+          }}
+        />
+      )}
+
+      {deleting && (
+        <DeleteRankModal
+          rank={deleting}
+          ranks={ranks}
+          defaultRankId={defaultRankId}
+          onClose={() => setDeleting(null)}
+          onDeleted={async () => {
+            setDeleting(null);
+            await onChanged();
+          }}
+        />
+      )}
+    </aside>
+  );
+}
+
+function RankModal({
+  rank,
+  ranks,
+  onClose,
+  onSaved,
+}: {
+  rank: Rank | null;
+  ranks: Rank[];
+  onClose: () => void;
+  onSaved: () => Promise<void>;
+}) {
+  const [name, setName] = useState(rank?.name || '');
+  const [color, setColor] = useState(rank?.color || '#2DD4BF');
+  const [sortOrder, setSortOrder] = useState(String(rank?.sort_order ?? ranks.length));
+  const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    setError('');
+    if (!name.trim()) {
+      setError('请填写职级名称');
+      return;
+    }
+    if (!/^#[0-9A-Fa-f]{6}$/.test(color.trim())) {
+      setError('颜色格式应为 #RRGGBB');
+      return;
+    }
+    setSaving(true);
+    try {
+      const payload = {
+        name: name.trim(),
+        color: color.trim().toUpperCase(),
+        sort_order: Number(sortOrder) || 0,
+      };
+      if (rank) await api.adminRankUpdate(rank.id, payload);
+      else await api.adminRankCreate(payload);
+      await onSaved();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : '保存失败');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="overlay" onClick={onClose}>
+      <form className="invite-panel admin-modal" onClick={(event) => event.stopPropagation()} onSubmit={submit}>
+        <div className="drawer-head">
+          <div>
+            <div className="drawer-name">{rank ? '编辑职级' : '新增职级'}</div>
+            <div className="drawer-sub">名称和颜色全站唯一。</div>
+          </div>
+          <button className="icon-btn" type="button" onClick={onClose} aria-label="关闭">
+            ×
+          </button>
+        </div>
+        <label className="field">
+          <span>职级名称</span>
+          <input value={name} onChange={(event) => setName(event.target.value)} maxLength={80} required />
+        </label>
+        <label className="field">
+          <span>颜色</span>
+          <span className="color-field">
+            <input
+              type="color"
+              value={/^#[0-9A-Fa-f]{6}$/.test(color) ? color : '#2DD4BF'}
+              onChange={(event) => setColor(event.target.value.toUpperCase())}
+              aria-label="选择颜色"
+            />
+            <input
+              value={color}
+              onChange={(event) => setColor(event.target.value.toUpperCase())}
+              maxLength={7}
+              required
+            />
+          </span>
+        </label>
+        <label className="field">
+          <span>排序</span>
+          <input
+            type="number"
+            value={sortOrder}
+            onChange={(event) => setSortOrder(event.target.value)}
+            min={0}
+            required
+          />
+        </label>
+        {error && <div className="form-error">{error}</div>}
+        <button className="btn btn-primary btn-full" type="submit" disabled={saving}>
+          {saving ? '保存中…' : '保存'}
+        </button>
+      </form>
+    </div>
+  );
+}
+
+function DeleteRankModal({
+  rank,
+  ranks,
+  defaultRankId,
+  onClose,
+  onDeleted,
+}: {
+  rank: Rank;
+  ranks: Rank[];
+  defaultRankId: string;
+  onClose: () => void;
+  onDeleted: () => Promise<void>;
+}) {
+  const fallback = ranks.find((item) => item.id !== rank.id && item.id === defaultRankId)
+    || ranks.find((item) => item.id !== rank.id);
+  const [replacement, setReplacement] = useState(fallback?.id || '');
+  const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    setError('');
+    if (!replacement) {
+      setError('请选择替代职级');
+      return;
+    }
+    setSaving(true);
+    try {
+      await api.adminRankDelete(rank.id, replacement);
+      await onDeleted();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : '删除失败');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="overlay" onClick={onClose}>
+      <form className="invite-panel admin-modal" onClick={(event) => event.stopPropagation()} onSubmit={submit}>
+        <div className="drawer-head">
+          <div>
+            <div className="drawer-name">删除职级</div>
+            <div className="drawer-sub">「{rank.name}」当前 {rank.member_count ?? 0} 人在用，全部改到替代职级。</div>
+          </div>
+          <button className="icon-btn" type="button" onClick={onClose} aria-label="关闭">
+            ×
+          </button>
+        </div>
+        <label className="field">
+          <span>替代职级</span>
+          <select value={replacement} onChange={(event) => setReplacement(event.target.value)} required>
+            {ranks
+              .filter((item) => item.id !== rank.id)
+              .map((item) => (
+                <option value={item.id} key={item.id}>
+                  {item.name}（{item.member_count ?? 0} 人）
+                </option>
+              ))}
+          </select>
+        </label>
+        {error && <div className="form-error">{error}</div>}
+        <div className="profile-actions">
+          <button className="btn btn-ghost" type="button" onClick={onClose}>
+            取消
+          </button>
+          <button className="btn btn-danger" type="submit" disabled={saving}>
+            {saving ? '删除中…' : '确认删除'}
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+}
+
+const AUDIT_ACTIONS: Record<string, string> = {
+  'member.register': '注册',
+  'member.update': '改资料',
+  'member.rank_change': '改职级',
+  'member.phone_change': '改手机号',
+  'member.force_delete': '强制删除',
+  'member.restore': '恢复会员',
+  'invite.create': '发注册链接',
+  'invite.revoke': '撤销链接',
+  'deletion.request': '发起删除',
+  'deletion.grace': '暂缓删除',
+  'deletion.reject': '拒绝删除',
+  'deletion.withdraw': '撤回申请',
+  'deletion.agree': '同意删除',
+  'deletion.auto': '到期自动删除',
+  'rank.create': '新增职级',
+  'rank.update': '编辑职级',
+  'rank.delete': '删除职级',
+  'member.create': '新增会员',
+  'member.create_root': '创建根节点',
+};
+
+const AUDIT_FIELD_LABELS: Record<string, string> = {
+  nickname: '昵称',
+  phone: '手机号',
+  gender: '性别',
+  wechat: '微信号',
+  city: '城市',
+  joined_at: '加入日期',
+  rank: '职级',
+  rank_name: '职级',
+  note: '备注',
+  name: '名称',
+  color: '颜色',
+  sort_order: '排序',
+  days: '暂缓天数',
+  target: '目标',
+  parent: '父节点',
+};
+
+function formatAuditValue(value: unknown): string {
+  if (value === undefined || value === null || value === '') return '—';
+  if (typeof value === 'string') {
+    if (/^\d{4}-\d{2}-\d{2}[ T]/.test(value)) return value.slice(0, 10);
+    return value;
+  }
+  if (typeof value === 'number' || typeof value === 'boolean') return String(value);
+  return JSON.stringify(value);
+}
+
+function auditChanges(log: AuditLog): string {
+  const keys = new Set([...Object.keys(log.before || {}), ...Object.keys(log.after || {})]);
+  const parts: string[] = [];
+  keys.forEach((key) => {
+    if (key === 'state') return;
+    const before = (log.before || {})[key];
+    const after = (log.after || {})[key];
+    const from = formatAuditValue(before);
+    const to = formatAuditValue(after);
+    if (JSON.stringify(before) === JSON.stringify(after) || from === to) return;
+    parts.push(`${AUDIT_FIELD_LABELS[key] || key}：${from} → ${to}`);
+  });
+  return parts.slice(0, 4).join('；');
+}
+
+function dateTime(value: string): string {
+  if (!value) return '';
+  const date = new Date(value.replace(' ', 'T'));
+  if (Number.isNaN(date.getTime())) return value;
+  return date.toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
+}
+
+function AuditPanel({ onClose }: { onClose: () => void }) {
+  const [action, setAction] = useState('');
+  const [offset, setOffset] = useState(0);
+  const limit = 50;
+  const query = useQuery({
+    queryKey: ['admin-audit', action, offset],
+    queryFn: () => api.adminAudit({ limit, offset, action }),
+    retry: false,
+  });
+
+  return (
+    <aside className="admin-side-panel">
+      <div className="drawer-head">
+        <div>
+          <div className="drawer-name">审计日志</div>
+          <div className="drawer-sub">只增不改，不记录 IP / 设备。</div>
+        </div>
+        <button className="icon-btn" type="button" onClick={onClose} aria-label="关闭">
+          ×
+        </button>
+      </div>
+      <select
+        className="audit-filter"
+        value={action}
+        onChange={(event) => {
+          setAction(event.target.value);
+          setOffset(0);
+        }}
+      >
+        <option value="">全部动作</option>
+        {Object.keys(AUDIT_ACTIONS).map((key) => (
+          <option value={key} key={key}>
+            {AUDIT_ACTIONS[key]}（{key}）
+          </option>
+        ))}
+      </select>
+      <div className="admin-list">
+        {query.isLoading && <div className="drawer-sub">加载中…</div>}
+        {!query.isLoading && (query.data?.logs.length ?? 0) === 0 && (
+          <div className="drawer-sub">没有日志。</div>
+        )}
+        {(query.data?.logs || []).map((log) => {
+          const changes = auditChanges(log);
+          const beforeName = (log.before || {}).name;
+          const afterName = (log.after || {}).name;
+          const targetLabel = log.target_label && log.target_label !== log.target_id
+            ? log.target_label
+            : typeof beforeName === 'string' && beforeName
+              ? beforeName
+              : typeof afterName === 'string' && afterName
+                ? afterName
+                : log.target_label || log.target_id;
+          return (
+            <div className="audit-row" key={log.id}>
+              <div className="audit-head">
+                <b>{log.actor_label || log.actor_id || '系统'}</b>
+                <span className={`audit-action audit-action--${log.action.replace(/\./g, '-')}`}>
+                  {AUDIT_ACTIONS[log.action] || log.action}
+                </span>
+                <span>{targetLabel}</span>
+              </div>
+              <div className="audit-meta">
+                {dateTime(log.created)} · {log.action}
+              </div>
+              {changes && <div className="audit-detail">{changes}</div>}
+            </div>
+          );
+        })}
+      </div>
+      {(offset > 0 || query.data?.has_more) && (
+        <div className="audit-pager">
+          <button
+            className="btn btn-ghost"
+            type="button"
+            disabled={offset === 0}
+            onClick={() => setOffset(Math.max(0, offset - limit))}
+          >
+            上一页
+          </button>
+          <span>第 {offset + 1} 条起</span>
+          <button
+            className="btn btn-ghost"
+            type="button"
+            disabled={!query.data?.has_more}
+            onClick={() => setOffset(offset + limit)}
+          >
+            下一页
+          </button>
+        </div>
+      )}
+    </aside>
   );
 }

@@ -78,6 +78,39 @@ export interface SearchResult {
   is_root: boolean;
 }
 
+export interface Rank {
+  id: string;
+  name: string;
+  color: string;
+  sort_order: number;
+  member_count?: number;
+}
+
+export interface AuditLog {
+  id: string;
+  actor_type: string;
+  actor_id: string;
+  actor_label: string;
+  action: string;
+  target_type: string;
+  target_id: string;
+  target_label: string;
+  before: Record<string, unknown>;
+  after: Record<string, unknown>;
+  created: string;
+}
+
+export interface ProfilePayload {
+  nickname: string;
+  gender: string;
+  phone?: string;
+  wechat: string;
+  city: string;
+  joined_at: string;
+  rank: string;
+  note: string;
+}
+
 export interface DeletionRequest {
   id: string;
   requester: string;
@@ -168,6 +201,15 @@ export const api = {
   node(id: string) {
     return request<Record<string, unknown>>(`/nodes/${id}`);
   },
+  ranks() {
+    return request<{ ranks: Rank[] }>('/ranks');
+  },
+  updateMe(payload: ProfilePayload) {
+    return request<{ member: Member }>('/me', {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+  },
   inviteLinks() {
     return request<{ links: InviteLink[]; active: number }>('/invite-links');
   },
@@ -224,6 +266,42 @@ export const api = {
   },
   adminSweep() {
     return request<{ processed: number }>('/admin/deletion-sweep', { method: 'POST' });
+  },
+  adminUpdateMember(id: string, payload: ProfilePayload) {
+    return request<{ member: Member }>(`/admin/members/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+  },
+  adminRanks() {
+    return request<{ ranks: Rank[]; default_rank_id: string }>('/admin/ranks');
+  },
+  adminRankCreate(payload: { name: string; color: string; sort_order?: number }) {
+    return request<{ rank: Rank }>('/admin/ranks', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+  adminRankUpdate(id: string, payload: { name: string; color: string; sort_order?: number }) {
+    return request<{ rank: Rank }>(`/admin/ranks/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+  },
+  adminRankDelete(id: string, replacementId: string) {
+    return request<{ deleted: boolean; affected: number }>(
+      `/admin/ranks/${id}?replacement_id=${encodeURIComponent(replacementId)}`,
+      { method: 'DELETE' },
+    );
+  },
+  adminAudit(params: { limit?: number; offset?: number; action?: string } = {}) {
+    const qs = new URLSearchParams();
+    if (params.limit) qs.set('limit', String(params.limit));
+    if (params.offset) qs.set('offset', String(params.offset));
+    if (params.action) qs.set('action', params.action);
+    return request<{ logs: AuditLog[]; limit: number; offset: number; has_more: boolean }>(
+      `/admin/audit?${qs.toString()}`,
+    );
   },
   adminCreateNode(payload: {
     parent_id: string;

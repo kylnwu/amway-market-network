@@ -94,6 +94,7 @@ function memberPublic(record) {
     state: record.getString('state') || 'normal',
     is_root: record.getBool('is_root'),
     must_change_password: record.getBool('must_change_password'),
+    note: record.getString('note'),
   };
 }
 
@@ -235,6 +236,127 @@ function validatePasswordStrength(password) {
   if (!/[A-Za-z]/.test(password)) return false;
   if (!/[0-9]/.test(password)) return false;
   return true;
+}
+
+
+function memberAudit(record) {
+  const rank = rankInfo(record.getString('rank'));
+  return {
+    nickname: record.getString('nickname'),
+    phone: record.getString('phone'),
+    gender: record.getString('gender'),
+    avatar: record.getString('avatar'),
+    wechat: record.getString('wechat'),
+    city: record.getString('city'),
+    joined_at: record.getString('joined_at'),
+    rank: rank.id,
+    rank_name: rank.name,
+    note: record.getString('note'),
+    state: record.getString('state') || 'normal',
+  };
+}
+
+function phoneTakenByOther(phone, memberId) {
+  try {
+    const found = $app.findFirstRecordByData('members', 'phone', phone);
+    return found.id !== memberId;
+  } catch (err) {
+    return false;
+  }
+}
+
+function todayAsia() {
+  const now = new Date(Date.now() + 8 * 3600 * 1000);
+  return now.toISOString().slice(0, 10);
+}
+
+function validRankId(rankId) {
+  if (!rankId) return false;
+  try {
+    $app.findRecordById('ranks', rankId);
+    return true;
+  } catch (err) {
+    return false;
+  }
+}
+
+
+function adminRankList() {
+  return $app.findRecordsByFilter('ranks', '', 'sort_order', 500, 0, {});
+}
+
+function rankMemberCount(rankId) {
+  const all = $app.findAllRecords('members');
+  let count = 0;
+  all.forEach((m) => {
+    if (m.getString('rank') === rankId) count += 1;
+  });
+  return count;
+}
+
+function rankColorTaken(color, exceptId) {
+  const list = $app.findAllRecords('ranks');
+  return list.some((r) => r.getString('color').toUpperCase() === color && r.id !== exceptId);
+}
+
+function rankNameTaken(name, exceptId) {
+  const list = $app.findAllRecords('ranks');
+  return list.some((r) => r.getString('name') === name && r.id !== exceptId);
+}
+
+function auditActorLabel(record) {
+  const type = record.getString('actor_type');
+  const id = record.getString('actor_id');
+  if (type === 'system') return '系统';
+  if (type === 'member') {
+    try {
+      return $app.findRecordById('members', id).getString('nickname');
+    } catch (err) {
+      return id;
+    }
+  }
+  if (type === 'admin') {
+    try {
+      const admin = $app.findRecordById('admins', id);
+      return admin.getString('username') || admin.getString('email') || id;
+    } catch (err) {
+      try {
+        return $app.findRecordById('_superusers', id).getString('email') || id;
+      } catch (err2) {
+        return id;
+      }
+    }
+  }
+  return id;
+}
+
+function auditTargetLabel(record) {
+  const type = record.getString('target_type');
+  const id = record.getString('target_id');
+  if (!id) return '';
+  if (type === 'member') {
+    try {
+      return $app.findRecordById('members', id).getString('nickname');
+    } catch (err) {
+      return id;
+    }
+  }
+  if (type === 'rank') {
+    try {
+      return $app.findRecordById('ranks', id).getString('name');
+    } catch (err) {
+      return id;
+    }
+  }
+  if (type === 'deletion_request') {
+    try {
+      const request = $app.findRecordById('deletion_requests', id);
+      return $app.findRecordById('members', request.getString('target')).getString('nickname');
+    } catch (err) {
+      return id;
+    }
+  }
+  return id;
 }
 
 function uniquePhone(phone) {
@@ -646,6 +768,16 @@ module.exports = {
   nextBirthOrder,
   nextOrderIndex,
   createMember,
+  memberAudit,
+  phoneTakenByOther,
+  todayAsia,
+  validRankId,
+  adminRankList,
+  rankMemberCount,
+  rankColorTaken,
+  rankNameTaken,
+  auditActorLabel,
+  auditTargetLabel,
   linkIsActive,
   activeLinkCount,
   linkStatus,

@@ -239,3 +239,52 @@
 - 职级管理、审计日志接口和界面还没做
 - 管理员资料“编辑资料”还没做；会员自己改资料也还没做
 - 管理端全树 10k 节点性能未压测
+
+
+---
+
+## 2026-12-31 17:15 · M5 职级管理、审计日志、资料编辑
+
+### 后端
+
+- 新增 `GET /api/ranks`（会员/管理员都可读，供资料页选职级）
+- 管理端职级：
+  - `GET /api/admin/ranks` 列出 23 级、人数、默认职级
+  - `POST /api/admin/ranks` 新增（名称/颜色唯一）
+  - `PATCH /api/admin/ranks/{id}` 改名/改色/排序（颜色唯一）
+  - `DELETE /api/admin/ranks/{id}?replacement_id=` 删除并把所有使用该职级会员（含已删除）批量改为替代职级；默认职级会自动改到替代职级
+- 资料编辑：
+  - `PATCH /api/me` 改昵称/性别/微信/城市/加入日期/职级/备注，不能改手机号；`pending`/`grace`/`deleted` 不能改
+  - `PATCH /api/admin/members/{id}` 可改全部资料含手机号；手机号改后同步登录邮箱并 `token_version+1`
+  - 校验加入日期不晚于今天、职级存在、昵称不超过 40 字符
+- 审计：
+  - `GET /api/admin/audit?limit=&offset=&action=`，返回 actor/target 名称、before/after、创建时间
+  - 旧 `audit_logs` 已补 `actor_label` / `target_label` 解析；删除职级用 before.name 回填显示名
+- 新增审计动作：`member.update`、`member.rank_change`、`member.phone_change`、`rank.create`、`rank.update`、`rank.delete`
+
+### 前端
+
+- 管理端齿轮菜单补齐：
+  - 职级管理：列表、人数、默认标记、新增/编辑弹窗（颜色选择器 + hex + 排序）、删除时强制选替代职级
+  - 审计日志：按动作筛选、上一页/下一页；显示操作者、动作、目标、字段前后变化
+- 管理端抽屉「编辑资料」：可编辑昵称/性别/手机号/微信/城市/加入日期/职级/备注
+- 会员端抽屉「编辑资料」：本人可编辑昵称/性别/微信/城市/加入日期/职级/备注，手机号只读
+- 新组件 `web/src/app/ProfileModal.tsx`，会员端和管理端共用
+- 新截图：`docs/assets/admin-ranks.png`、`admin-audit.png`、`profile-edit.png`
+
+### 验证
+
+- 接口：23 个职级加载；新增测试职级 → 改名改色 → 删除并替换成功；重复颜色 409
+- 会员 `PATCH /api/me` 改名/城市/备注成功；管理员 `PATCH /api/admin/members/:id` 改名成功
+- 浏览器：会员自己改城市「北京 → 上海」保存成功，抽屉即时更新
+- 浏览器：管理员改回「上海 → 北京」成功，抽屉即时更新
+- 浏览器：职级管理 23 行；编辑弹窗、删除弹窗正常打开；审计日志 41 条
+- `pnpm lint / typecheck / test / build` 全绿（13 个测试）
+
+### 当前问题 / 下一步
+
+- 头像上传（成员/管理员）还没做；节点和抽屉目前不显示头像
+- 管理员重置密码、会员修改密码还没做
+- 审计分页用 offset 翻页，没有做搜索框；日志量大时再优化
+- 管理端刷新保持登录；token 过期/被踢还没统一处理
+- 下一步：重置密码/修改密码、头像上传、PWA

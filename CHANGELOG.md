@@ -22,6 +22,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Deletion banner and request-delete UI
 - Admin console: full tree canvas, gear menu, members, recycle, deletion requests
 - Member level display in profile drawer (relative to signed-in member)
+- Rank management API and admin panel (create, rename, recolor, delete with replacement)
+- Audit log API and admin panel
+- Member profile editing for self and admins (nickname, gender, phone, wechat, city, join date, rank, note)
 
 ### Changed
 

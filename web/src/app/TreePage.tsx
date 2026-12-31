@@ -16,10 +16,12 @@ import {
   ApiError,
   type InviteLink,
   type Member,
+  type ProfilePayload,
   type SearchResult,
   type TreeNode,
 } from '../api/client';
 import { useAuthStore } from './auth';
+import { ProfileModal } from './ProfileModal';
 import { BranchEdge } from '../features/tree/BranchEdge';
 import { MemberNode, type MemberNodeType } from '../features/tree/MemberNode';
 import { layoutTree } from '../features/tree/layout';
@@ -43,6 +45,7 @@ const Y_GAP = 132;
 interface NodeDetail {
   id: string;
   nickname: string;
+  rank: string;
   avatar: string;
   joined_at: string;
   rank_name: string;
@@ -172,6 +175,7 @@ export function TreePage() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [inviteOpen, setInviteOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
+  const [editOpen, setEditOpen] = useState(false);
   const [expand, setExpand] = useState<ExpandState>(() => defaultExpand());
   const [expandViewer, setExpandViewer] = useState<string>('');
   const flowRef = useRef<ReactFlowInstance<MemberNodeType, Edge> | null>(null);
@@ -240,6 +244,13 @@ export function TreePage() {
     queryKey: ['node', selectedId],
     queryFn: () => api.node(selectedId as string),
     enabled: Boolean(selectedId),
+    retry: false,
+  });
+
+  const ranksQuery = useQuery({
+    queryKey: ['ranks'],
+    queryFn: api.ranks,
+    enabled: editOpen,
     retry: false,
   });
 
@@ -446,13 +457,39 @@ export function TreePage() {
                 申请删除
               </button>
             )}
-            <button className="btn btn-secondary btn-full" type="button" disabled>
-              编辑资料（待接）
-            </button>
+            {viewer?.id === selectedId && (
+              <button className="btn btn-secondary btn-full" type="button" onClick={() => setEditOpen(true)}>
+                编辑资料
+              </button>
+            )}
           </div>
         </aside>
       )}
 
+      {editOpen && detail && viewer?.id === selectedId && (
+        <ProfileModal
+          title="编辑资料"
+          subtitle="手机号暂不能自己修改，需要管理员处理。"
+          initial={{
+            nickname: detail.nickname,
+            gender: detail.gender,
+            phone: detail.phone,
+            wechat: detail.wechat,
+            city: detail.city,
+            joined_at: detail.joined_at,
+            rank: detail.rank,
+            note: detail.note,
+          } satisfies ProfilePayload}
+          ranks={ranksQuery.data?.ranks || []}
+          onClose={() => setEditOpen(false)}
+          onSave={async (payload) => {
+            await api.updateMe(payload);
+            await treeQuery.refetch();
+            await detailQuery.refetch();
+            setEditOpen(false);
+          }}
+        />
+      )}
       {inviteOpen && <InvitePanel onClose={() => setInviteOpen(false)} />}
       {searchOpen && <SearchPanel onPick={pickSearchResult} onClose={() => setSearchOpen(false)} />}
     </div>
