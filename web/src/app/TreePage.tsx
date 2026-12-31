@@ -22,6 +22,7 @@ import {
 } from '../api/client';
 import { useAuthStore } from './auth';
 import { ProfileModal } from './ProfileModal';
+import { PasswordModal } from './PasswordModal';
 import { BranchEdge } from '../features/tree/BranchEdge';
 import { MemberNode, type MemberNodeType } from '../features/tree/MemberNode';
 import { layoutTree } from '../features/tree/layout';
@@ -172,10 +173,12 @@ export function TreePage() {
   const navigate = useNavigate();
   const token = useAuthStore((s) => s.token);
   const logout = useAuthStore((s) => s.logout);
+  const setAuthToken = useAuthStore((s) => s.setAuthToken);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [inviteOpen, setInviteOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
+  const [passwordOpen, setPasswordOpen] = useState(false);
   const [expand, setExpand] = useState<ExpandState>(() => defaultExpand());
   const [expandViewer, setExpandViewer] = useState<string>('');
   const flowRef = useRef<ReactFlowInstance<MemberNodeType, Edge> | null>(null);
@@ -344,6 +347,15 @@ export function TreePage() {
         </div>
       </header>
 
+      {viewer?.must_change_password && (
+        <div className="password-banner">
+          <div>管理员已重置你的密码，请尽快修改。</div>
+          <button className="btn btn-ghost" type="button" onClick={() => setPasswordOpen(true)}>
+            修改密码
+          </button>
+        </div>
+      )}
+
       {incomingActive && (
         <div className="deletion-banner">
           <div>
@@ -458,9 +470,14 @@ export function TreePage() {
               </button>
             )}
             {viewer?.id === selectedId && (
-              <button className="btn btn-secondary btn-full" type="button" onClick={() => setEditOpen(true)}>
-                编辑资料
-              </button>
+              <>
+                <button className="btn btn-secondary btn-full" type="button" onClick={() => setEditOpen(true)}>
+                  编辑资料
+                </button>
+                <button className="btn btn-ghost btn-full" type="button" onClick={() => setPasswordOpen(true)}>
+                  修改密码
+                </button>
+              </>
             )}
           </div>
         </aside>
@@ -487,6 +504,19 @@ export function TreePage() {
             await treeQuery.refetch();
             await detailQuery.refetch();
             setEditOpen(false);
+          }}
+        />
+      )}
+      {passwordOpen && (
+        <PasswordModal
+          title="修改密码"
+          subtitle="改完其他设备上的登录会失效。"
+          onClose={() => setPasswordOpen(false)}
+          onSubmit={async (oldPassword, newPassword) => {
+            const result = await api.changePassword(oldPassword, newPassword);
+            setAuthToken(result.token);
+            await treeQuery.refetch();
+            setPasswordOpen(false);
           }}
         />
       )}

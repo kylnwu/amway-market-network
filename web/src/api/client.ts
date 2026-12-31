@@ -195,6 +195,12 @@ export const api = {
   me() {
     return request<{ member: Member }>('/me');
   },
+  changePassword(oldPassword: string, newPassword: string) {
+    return request<{ token: string }>('/auth/change-password', {
+      method: 'POST',
+      body: JSON.stringify({ old_password: oldPassword, new_password: newPassword }),
+    });
+  },
   tree() {
     return request<TreeData>('/me/tree');
   },
@@ -266,6 +272,11 @@ export const api = {
   },
   adminSweep() {
     return request<{ processed: number }>('/admin/deletion-sweep', { method: 'POST' });
+  },
+  adminResetPassword(id: string) {
+    return request<{ temporary_password: string }>(`/admin/members/${id}/reset-password`, {
+      method: 'POST',
+    });
   },
   adminUpdateMember(id: string, payload: ProfilePayload) {
     return request<{ member: Member }>(`/admin/members/${id}`, {

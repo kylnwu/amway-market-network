@@ -288,3 +288,60 @@
 - 审计分页用 offset 翻页，没有做搜索框；日志量大时再优化
 - 管理端刷新保持登录；token 过期/被踢还没统一处理
 - 下一步：重置密码/修改密码、头像上传、PWA
+
+
+---
+
+## 2026-12-31 17:30 · 修改密码 / 重置密码 + PWA
+
+### 后端
+
+- `POST /api/auth/change-password`
+  - 会员和管理员都可调用；校验原密码、新密码强度（≥8 位含字母数字）、新旧不能相同
+  - 改密后 `refreshTokenKey()`，旧 token 立即失效；返回新 token
+  - 会员改密后清除 `must_change_password`
+  - 写审计 `member.password_change` / `admin.password_change`
+- `POST /api/admin/members/{id}/reset-password`
+  - 管理员重置为 10 位临时密码，设置 `must_change_password = true`
+  - `refreshTokenKey()` 踢掉旧会话；写审计 `member.password_reset`
+  - 返回一次性临时密码给管理员转交
+
+### 前端
+
+- 会员端：
+  - 抽屉里「修改密码」按钮；`PasswordModal` 原密码 + 新密码 + 确认
+  - 管理员重置后登录会看到顶部黄色提示条，按钮直接打开改密弹窗
+  - 改密后替换本地 token，不掉登录
+- 管理端：
+  - 齿轮菜单新增「修改管理员密码」（同样走 `change-password`）
+  - 管理员抽屉新增「重置密码」，确认后弹出临时密码卡片，可复制
+- 新组件 `web/src/app/PasswordModal.tsx`
+
+### PWA
+
+- 接入 `vite-plugin-pwa`：
+  - `registerType: autoUpdate`，Workbox generateSW
+  - manifest：名称「安利市场网络图」、短名「市场网络图」、standalone、主题/背景 `#070b13`
+  - 图标：192 / 512 / maskable 512 / apple-touch-icon 180，已生成到 `web/public/icons/`
+  - 预缓存 17 个文件（703.77 KiB）；`/api` 走 NetworkOnly，不缓存数据
+  - `navigateFallback: /index.html`；离线时 App 壳、登录页、资源仍能打开
+- 新增 `web/public/offline.html` 离线说明页
+- App 顶部增加离线提示条（`online` / `offline` 事件）
+- `index.html` 增加 apple-touch-icon 和 iOS standalone meta
+- Vite preview 也加了 `/api` 代理，方便本地验证 PWA 构建产物
+
+### 验证
+
+- 密码接口：原密码错误 400 `PASSWORD_WRONG`；改密成功；旧 token 访问 `/api/me` 返回 401；新 token 可用；再改回原密码成功
+- 管理员重置：返回 10 位临时密码；用临时密码登录成功；提示条出现；改回原密码后提示条消失
+- PWA 构建：`dist/sw.js`、`manifest.webmanifest`、`registerSW.js`、`offline.html` 生成；precache 17 entries
+- 浏览器（preview 4173）：`navigator.serviceWorker.controller === true`；manifest link 存在；缓存 11 条资源
+- 离线测试：Network 置 offline 后刷新，页面仍加载登录页，显示离线提示条
+- `pnpm lint / typecheck / test / build` 全绿（13 个测试）
+
+### 当前问题 / 下一步
+
+- 头像上传还没做（数据库字段已有，上传 UI 未做）
+- 管理端与会员端仍是同一入口，还没拆 `admin.html` 独立 bundle
+- 三端适配、视觉打磨、10k 压测、宝塔部署、备份脚本、`partnerctl` 还没做
+- GitHub remote 仍未配置

@@ -87,6 +87,66 @@ routerAdd('POST', '/api/auth/admin/login', (e) => {
   }
 });
 
+
+// ---------------------------------------------------------------------------
+// Password: change (member or admin) and admin reset
+// ---------------------------------------------------------------------------
+
+routerAdd('POST', '/api/auth/change-password', (e) => {
+    const h = require(__hooks + '/lib.js');
+  if (!h.isMemberAuth(e.auth) && !h.isAdminAuth(e.auth)) {
+    return h.jsonError(e, 401, 'AUTH_INVALID', '请先登录');
+  }
+  const body = e.requestInfo().body || {};
+  const oldPassword = String(body.old_password || '');
+  const newPassword = String(body.new_password || '');
+  if (!oldPassword || !newPassword) return h.jsonError(e, 400, 'VALIDATION', '请填写原密码和新密码');
+  if (!h.validatePasswordStrength(newPassword)) {
+    return h.jsonError(e, 400, 'VALIDATION', '新密码至少 8 位，需包含字母和数字');
+  }
+  if (oldPassword === newPassword) return h.jsonError(e, 400, 'VALIDATION', '新密码不能和原密码相同');
+
+  const isMember = h.isMemberAuth(e.auth);
+  let record;
+  try {
+    record = $app.findRecordById(isMember ? 'members' : 'admins', e.auth.id);
+  } catch (err) {
+    return h.jsonError(e, 404, 'NOT_FOUND', '账号不存在');
+  }
+  if (!record.validatePassword(oldPassword)) {
+    return h.jsonError(e, 400, 'PASSWORD_WRONG', '原密码不正确');
+  }
+  record.setPassword(newPassword);
+  if (isMember) record.set('must_change_password', false);
+  record.refreshTokenKey();
+  $app.save(record);
+  h.writeAudit(isMember ? 'member' : 'admin', record.id, isMember ? 'member.password_change' : 'admin.password_change', isMember ? 'member' : 'admin', record.id, {}, {});
+  return e.json(200, { ok: true, data: { token: record.newAuthToken() } });
+}, $apis.requireAuth());
+
+routerAdd('POST', '/api/admin/members/{id}/reset-password', (e) => {
+    const h = require(__hooks + '/lib.js');
+  if (!h.isAdminAuth(e.auth)) return h.jsonError(e, 403, 'FORBIDDEN', '需要管理员权限');
+  const id = e.request.pathValue('id');
+  let record;
+  try {
+    record = $app.findRecordById('members', id);
+  } catch (err) {
+    return h.jsonError(e, 404, 'NOT_FOUND', '节点不存在');
+  }
+  if (record.getString('state') === 'deleted') {
+    return h.jsonError(e, 409, 'TARGET_STATE', '已删除节点不能重置密码');
+  }
+  let temp = $security.randomString(8) + 'a1';
+  if (!h.validatePasswordStrength(temp)) temp = $security.randomString(10) + 'A1';
+  record.setPassword(temp);
+  record.set('must_change_password', true);
+  record.refreshTokenKey();
+  $app.save(record);
+  h.writeAudit('admin', e.auth.id, 'member.password_reset', 'member', record.id, {}, { must_change_password: true });
+  return e.json(200, { ok: true, data: { temporary_password: temp } });
+}, $apis.requireAuth());
+
 // ---------------------------------------------------------------------------
 // Register (invite link)
 // ---------------------------------------------------------------------------

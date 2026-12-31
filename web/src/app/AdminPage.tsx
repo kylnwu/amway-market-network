@@ -25,6 +25,7 @@ import { BranchEdge } from '../features/tree/BranchEdge';
 import { MemberNode, type MemberNodeType } from '../features/tree/MemberNode';
 import { layoutTree } from '../features/tree/layout';
 import { ProfileModal } from './ProfileModal';
+import { PasswordModal } from './PasswordModal';
 import {
   computeCollapse,
   DEFAULT_DEPTH_BUDGET,
@@ -252,6 +253,9 @@ function AdminConsole({ onLogout }: { onLogout: () => void }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [createParent, setCreateParent] = useState<string | null>(null);
   const [editOpen, setEditOpen] = useState(false);
+  const [passwordOpen, setPasswordOpen] = useState(false);
+  const [tempPassword, setTempPassword] = useState<{ nickname: string; password: string } | null>(null);
+  const [copyState, setCopyState] = useState('');
   const [expand, setExpand] = useState<ExpandState>(() => loadAdminExpand());
   const flowRef = useRef<ReactFlowInstance<MemberNodeType, Edge> | null>(null);
 
@@ -377,6 +381,28 @@ function AdminConsole({ onLogout }: { onLogout: () => void }) {
     }
   };
 
+  const resetPassword = async () => {
+    if (!detail) return;
+    if (!window.confirm(`重置「${detail.nickname}」的密码？旧密码和已登录会话会立即失效。`)) return;
+    try {
+      const result = await api.adminResetPassword(detail.id);
+      setTempPassword({ nickname: detail.nickname, password: result.temporary_password });
+    } catch (err) {
+      window.alert(err instanceof ApiError ? err.message : '重置失败');
+    }
+  };
+
+  const copyTemp = async () => {
+    if (!tempPassword) return;
+    try {
+      await navigator.clipboard.writeText(tempPassword.password);
+      setCopyState('copied');
+      window.setTimeout(() => setCopyState(''), 1500);
+    } catch {
+      setCopyState('failed');
+    }
+  };
+
   const sweep = async () => {
     try {
       const result = await api.adminSweep();
@@ -483,6 +509,9 @@ function AdminConsole({ onLogout }: { onLogout: () => void }) {
               审计日志
             </button>
             <div className="admin-menu-sep" />
+            <button type="button" role="menuitem" onClick={() => { setMenuOpen(false); setPasswordOpen(true); }}>
+              修改管理员密码
+            </button>
             <button type="button" role="menuitem" onClick={onLogout}>
               退出登录
             </button>
@@ -582,6 +611,11 @@ function AdminConsole({ onLogout }: { onLogout: () => void }) {
                 编辑资料
               </button>
             )}
+            {detail && detail.state !== 'deleted' && (
+              <button className="btn btn-ghost btn-full" type="button" onClick={resetPassword}>
+                重置密码
+              </button>
+            )}
           </div>
         </aside>
       )}
@@ -609,6 +643,44 @@ function AdminConsole({ onLogout }: { onLogout: () => void }) {
             setEditOpen(false);
           }}
         />
+      )}
+
+      {passwordOpen && (
+        <PasswordModal
+          title="修改管理员密码"
+          subtitle="改完当前登录会换新令牌。"
+          onClose={() => setPasswordOpen(false)}
+          onSubmit={async (oldPassword, newPassword) => {
+            const result = await api.changePassword(oldPassword, newPassword);
+            setToken(result.token);
+            setPasswordOpen(false);
+          }}
+        />
+      )}
+
+      {tempPassword && (
+        <div className="overlay" onClick={() => setTempPassword(null)}>
+          <div className="invite-panel admin-modal" onClick={(event) => event.stopPropagation()}>
+            <div className="drawer-head">
+              <div>
+                <div className="drawer-name">临时密码</div>
+                <div className="drawer-sub">给「{tempPassword.nickname}」，登录后请修改密码。</div>
+              </div>
+              <button className="icon-btn" type="button" onClick={() => setTempPassword(null)} aria-label="关闭">
+                ×
+              </button>
+            </div>
+            <div className="temp-password">{tempPassword.password}</div>
+            <div className="profile-actions">
+              <button className="btn btn-ghost" type="button" onClick={copyTemp}>
+                {copyState === 'copied' ? '已复制' : copyState === 'failed' ? '复制失败' : '复制'}
+              </button>
+              <button className="btn btn-primary" type="button" onClick={() => setTempPassword(null)}>
+                完成
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {createParent && (
