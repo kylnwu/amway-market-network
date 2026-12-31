@@ -79,7 +79,7 @@
 
 ```bash
 git clone <repo-url> amway-market-network
-cd amway-market-network/web
+cd amway-market-network
 pnpm install
 pnpm dev
 ```

@@ -2,6 +2,8 @@
 
 前端应用（成员端 + 管理端）。
 
+在仓库根目录：
+
 ```bash
 pnpm install
 pnpm dev
